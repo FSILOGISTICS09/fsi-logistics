@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import fsiLogo from "../assets/fsi-logo.png";
 import { BRAND } from "../data/brand";
 
 function InstagramIcon() {
@@ -36,10 +37,7 @@ export default function Footer() {
       <div className="mx-auto max-w-7xl px-5 py-14 md:px-8">
         <div className="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
           <div>
-            <div className="flex items-center gap-2 font-display text-xl font-bold text-ink">
-              <span className="flex h-8 w-8 items-center justify-center rounded-md bg-magenta text-sm text-white">FSI</span>
-              Logistics
-            </div>
+            <img src={fsiLogo} alt="FSI Logistics" className="h-28 w-auto" />
             <p className="mt-4 max-w-xs text-sm text-ink/55">{BRAND.tagline}</p>
             <a
               href={BRAND.instagramUrl}

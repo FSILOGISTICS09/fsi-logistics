@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import fsiLogo from "../assets/fsi-logo.png";
 import { Link, NavLink } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Menu, X, ArrowUpRight } from "lucide-react";
@@ -26,11 +27,8 @@ export default function Navbar() {
       }`}
     >
       <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 md:px-8">
-        <Link to="/" className="flex items-center gap-2 font-display text-xl font-bold tracking-tight text-ink">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-magenta text-sm text-white">
-            FSI
-          </span>
-          <span className="hidden sm:inline">Logistics</span>
+        <Link to="/" aria-label="FSI Logistics home" className="flex items-center">
+          <img src={fsiLogo} alt="FSI Logistics" className="h-14 w-auto md:h-16" />
         </Link>
 
         <nav className="hidden items-center gap-1 lg:flex">

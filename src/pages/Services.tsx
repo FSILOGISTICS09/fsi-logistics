@@ -1,27 +1,28 @@
 import { useState } from "react";
-import type { ReactElement } from "react";
+import type { LucideIcon } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, MapPin } from "lucide-react";
+import {
+  ChevronDown,
+  MapPin,
+  Globe,
+  Truck,
+  Zap,
+  Plane,
+  Ship,
+  ArrowLeftRight,
+  Building2,
+} from "lucide-react";
 import { waLink, SERVICES } from "../data/brand";
 import Seo from "../components/Seo";
-import {
-  IllustrationGlobe,
-  IllustrationTruck,
-  IllustrationBolt,
-  IllustrationPlane,
-  IllustrationShip,
-  IllustrationExchange,
-  IllustrationBuilding,
-} from "../components/services/Illustrations";
 
-const ILLUSTRATIONS: Record<string, () => ReactElement> = {
-  "international-cargo": IllustrationGlobe,
-  "local-delivery": IllustrationTruck,
-  "express-parcel": IllustrationBolt,
-  "air-freight": IllustrationPlane,
-  "sea-freight": IllustrationShip,
-  "import-export": IllustrationExchange,
-  "commercial-logistics": IllustrationBuilding,
+const SERVICE_ICONS: Record<string, LucideIcon> = {
+  "international-cargo": Globe,
+  "local-delivery": Truck,
+  "express-parcel": Zap,
+  "air-freight": Plane,
+  "sea-freight": Ship,
+  "import-export": ArrowLeftRight,
+  "commercial-logistics": Building2,
 };
 
 export default function Services() {
@@ -59,7 +60,7 @@ export default function Services() {
           {[0, 1].map((colIndex) => (
             <div key={colIndex} className="flex flex-col gap-5">
               {SERVICES.filter((_, i) => i % 2 === colIndex).map((s) => {
-                const Illustration = ILLUSTRATIONS[s.slug];
+                const Icon = SERVICE_ICONS[s.slug] ?? Globe;
                 const isOpen = open === s.slug;
                 return (
                   <motion.div
@@ -71,8 +72,8 @@ export default function Services() {
                     className="group overflow-hidden rounded-2xl border border-black/10 bg-white shadow-sm transition-shadow hover:shadow-md"
                   >
                     <div className="flex items-start gap-5 p-7">
-                      <div className="h-20 w-28 shrink-0 opacity-90 transition-transform duration-300 group-hover:scale-105">
-                        <Illustration />
+                      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-mist text-magenta transition-colors duration-300 group-hover:bg-magenta group-hover:text-white">
+                        <Icon className="h-7 w-7" strokeWidth={1.75} />
                       </div>
                       <div className="flex-1">
                         <h3 className="font-display text-xl font-semibold">
