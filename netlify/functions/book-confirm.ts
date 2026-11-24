@@ -3,43 +3,39 @@
 // decision — no manual review step, this goes straight through.
 //
 // Handles the drop-off requirement automatically if the chosen rate needs
-// one (confirmed some international rates do, e.g. DHL) — the customer
-// never sees or picks a drop-off location; it's resolved server-side
-// against Fsi's own Lagos pickup side, since that's where drop-off
-// happens, not the destination.
+// one (some international rates do, e.g. DHL) — the customer never sees or
+// picks a drop-off location; it's resolved server-side against Fsi's own
+// Lagos side, since that's where drop-off happens, not the destination.
 //
-// duty_payer is set to "sender" — per Fsi's confirmed understanding, the
-// carrier texts a payment link directly to whoever's phone number is on
-// the shipment once it clears customs abroad. Since the pickup contact's
-// phone number is the customer's (see buildPickupContact), this already
-// routes correctly without any extra handling.
+// duty_payer is "sender": the carrier texts a payment link to the phone number
+// on the shipment once it clears customs abroad. The pickup contact's phone is
+// the customer's (see buildPickupContact), so that routes correctly. Terminal's
+// booking EMAIL goes to Fsi's own address, who forward it to the customer.
+//
+// NOTE: until payment is added, this endpoint books on Fsi's wallet for anyone
+// who can reach it. Keep live keys off any public deployment until the payment
+// step gates it.
 
 import type { Handler } from "@netlify/functions";
-
-const TERMINAL_V1_BASE =
-  process.env.TERMINAL_API_BASE || "https://api.terminal.africa/v1";
+import {
+  EMAIL_PATTERN,
+  TERMINAL_V1_BASE,
+  cleanText,
+  isTimeoutError,
+  jsonResponse,
+  publicTerminalError,
+  terminalFetch,
+} from "../lib/terminal";
 
 // TODO: create a dedicated Formspree form for booking notifications and
-// replace this — using a separate endpoint from the Contact page's, since
-// these are a different kind of notification (a paid booking, not a general
-// enquiry) and Fsi may want to route them differently later.
+// replace this. Until it's replaced, notifications are skipped with a warning
+// in the function logs rather than failing silently.
 const BOOKING_NOTIFICATION_ENDPOINT =
   "https://formspree.io/f/REPLACE_WITH_BOOKING_FORM_ID";
 
-interface ConfirmRequestBody {
-  shipmentId?: string;
-  rateId?: string;
-  carrierSlug?: string;
-  dropoffRequired?: boolean;
-  customer?: { name?: string; phone?: string; email?: string };
-  recipient?: {
-    firstName?: string;
-    lastName?: string;
-    city?: string;
-    country?: string;
-  };
-  totalCharged?: number;
-}
+const SHIPMENT_ID = /^SH-[A-Z0-9]{6,32}$/i;
+const RATE_ID = /^[A-Za-z0-9_-]{6,64}$/;
+const CARRIER_SLUG = /^[a-z0-9_-]{1,40}$/i;
 
 async function notifyFsi(data: {
   shipmentId: string;
@@ -52,13 +48,21 @@ async function notifyFsi(data: {
   carrierName: string | null;
   totalCharged: number | undefined;
 }) {
+  if (BOOKING_NOTIFICATION_ENDPOINT.includes("REPLACE_WITH")) {
+    console.warn(
+      `Booking ${data.shipmentId} made but no notification sent: Formspree booking form not configured yet.`
+    );
+    return;
+  }
+
   try {
-    await fetch(BOOKING_NOTIFICATION_ENDPOINT, {
+    const res = await fetch(BOOKING_NOTIFICATION_ENDPOINT, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
+      signal: AbortSignal.timeout(4000),
       body: JSON.stringify({
         _subject: `New shipment booked — ${data.shipmentId}`,
         shipment_id: data.shipmentId,
@@ -74,62 +78,61 @@ async function notifyFsi(data: {
           : "Not provided",
       }),
     });
+    if (!res.ok) {
+      console.error(`Booking notification rejected (${res.status}) for ${data.shipmentId}`);
+    }
   } catch (err) {
-    // Notification failing should never block the customer's booking from
-    // completing — log it, but don't fail the request over it.
+    // A failed notification must never block the booking itself — log it and
+    // carry on.
     console.error("Fsi booking notification failed:", err);
   }
 }
 
 export const handler: Handler = async (event) => {
   if (event.httpMethod !== "POST") {
-    return {
-      statusCode: 405,
-      body: JSON.stringify({ error: "Method not allowed" }),
-    };
+    return jsonResponse(405, { error: "Method not allowed" });
   }
 
   const secretKey = process.env.TERMINAL_SECRET_KEY;
   if (!secretKey) {
-    return {
-      statusCode: 500,
-      body: JSON.stringify({
-        error: "Server is not configured with a Terminal API key yet",
-      }),
-    };
+    return jsonResponse(500, {
+      error: "Server is not configured with a Terminal API key yet",
+    });
   }
 
-  let payload: ConfirmRequestBody;
+  let payload: Record<string, unknown>;
   try {
     payload = JSON.parse(event.body || "{}");
   } catch {
-    return {
-      statusCode: 400,
-      body: JSON.stringify({ error: "Invalid request body" }),
-    };
+    return jsonResponse(400, { error: "Invalid request body" });
   }
 
-  const {
-    shipmentId,
-    rateId,
-    carrierSlug,
-    dropoffRequired,
-    customer,
-    recipient,
-    totalCharged,
-  } = payload;
+  const customer = payload.customer as Record<string, unknown> | undefined;
+  const recipient = payload.recipient as Record<string, unknown> | undefined;
+
+  const shipmentId = cleanText(payload.shipmentId, 40);
+  const rateId = cleanText(payload.rateId, 64);
+  const carrierSlug = cleanText(payload.carrierSlug, 40);
+  const dropoffRequired = payload.dropoffRequired === true;
+  const customerName = cleanText(customer?.name);
+  const customerPhone = cleanText(customer?.phone, 30);
+  const customerEmail = cleanText(customer?.email);
+  const totalCharged =
+    typeof payload.totalCharged === "number" && Number.isFinite(payload.totalCharged)
+      ? payload.totalCharged
+      : undefined;
+
+  if (!shipmentId || !rateId || !customerName || !customerPhone || !customerEmail) {
+    return jsonResponse(400, { error: "Missing required confirmation details" });
+  }
 
   if (
-    !shipmentId ||
-    !rateId ||
-    !customer?.name ||
-    !customer?.phone ||
-    !customer?.email
+    !SHIPMENT_ID.test(shipmentId) ||
+    !RATE_ID.test(rateId) ||
+    (carrierSlug && !CARRIER_SLUG.test(carrierSlug)) ||
+    !EMAIL_PATTERN.test(customerEmail)
   ) {
-    return {
-      statusCode: 400,
-      body: JSON.stringify({ error: "Missing required confirmation details" }),
-    };
+    return jsonResponse(400, { error: "Invalid confirmation details" });
   }
 
   const authHeaders = {
@@ -143,8 +146,10 @@ export const handler: Handler = async (event) => {
     // If this rate requires a drop-off, resolve one automatically against
     // Fsi's own Lagos side — the customer never has to think about this.
     if (dropoffRequired && carrierSlug) {
-      const dropoffRes = await fetch(
-        `${TERMINAL_V1_BASE}/carriers/locations/drop-off?country=NG&state=Lagos&carrier=${carrierSlug}`,
+      const dropoffRes = await terminalFetch(
+        `${TERMINAL_V1_BASE}/carriers/locations/drop-off?country=NG&state=Lagos&carrier=${encodeURIComponent(
+          carrierSlug
+        )}`,
         { headers: authHeaders }
       );
       if (dropoffRes.ok) {
@@ -152,11 +157,11 @@ export const handler: Handler = async (event) => {
         dropoffId = dropoffData?.data?.[0]?.dropoff_id;
       }
       // If no drop-off location comes back, proceed without one — Terminal
-      // will reject the arrange-pickup call with a clear error if it's
-      // genuinely required, which is safer than guessing an ID.
+      // rejects the arrange-pickup call with a clear error if it's genuinely
+      // required, which is safer than guessing an ID.
     }
 
-    const arrangeRes = await fetch(`${TERMINAL_V1_BASE}/shipments/pickup`, {
+    const arrangeRes = await terminalFetch(`${TERMINAL_V1_BASE}/shipments/pickup`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
@@ -169,13 +174,20 @@ export const handler: Handler = async (event) => {
 
     if (!arrangeRes.ok) {
       const body = await arrangeRes.json().catch(() => ({}));
-      return {
-        statusCode: 502,
-        body: JSON.stringify({
-          error:
-            body?.message || `Terminal booking failed (${arrangeRes.status})`,
-        }),
-      };
+      // Logged in full (this is where an empty wallet shows up) but never
+      // passed to the customer unfiltered.
+      console.error(
+        `Terminal booking failed for ${shipmentId}:`,
+        arrangeRes.status,
+        body?.message
+      );
+      return jsonResponse(502, {
+        error: publicTerminalError(
+          arrangeRes.status,
+          body?.message,
+          "We couldn't complete that booking right now. Please contact FSI Logistics so we can help."
+        ),
+      });
     }
 
     const arrangeData = await arrangeRes.json();
@@ -184,41 +196,37 @@ export const handler: Handler = async (event) => {
     const trackingNumber = extras.tracking_number || null;
     const carrierName = shipment?.metadata?.selected_rate?.carrier_name || null;
 
-    // Fire the notification in the background — don't make the customer
-    // wait on Fsi's email before seeing their confirmation.
+    // Waits for the notification (short timeout) so it isn't cut off when the
+    // function returns; a failure here is logged but never blocks the booking.
     await notifyFsi({
       shipmentId,
       trackingNumber,
-      customerName: customer.name,
-      customerPhone: customer.phone,
-      customerEmail: customer.email,
+      customerName,
+      customerPhone,
+      customerEmail,
       recipientName:
-        `${recipient?.firstName || ""} ${recipient?.lastName || ""}`.trim() ||
-        "Not provided",
-      recipientLocation: `${recipient?.city || ""}, ${
-        recipient?.country || ""
+        `${cleanText(recipient?.firstName) || ""} ${
+          cleanText(recipient?.lastName) || ""
+        }`.trim() || "Not provided",
+      recipientLocation: `${cleanText(recipient?.city) || ""}, ${
+        cleanText(recipient?.country, 60) || ""
       }`.trim(),
       carrierName,
       totalCharged,
     });
 
-    return {
-      statusCode: 200,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        shipmentId,
-        trackingNumber,
-        carrierName,
-        status: shipment?.status ?? null,
-      }),
-    };
+    return jsonResponse(200, {
+      shipmentId,
+      trackingNumber,
+      carrierName,
+      status: shipment?.status ?? null,
+    });
   } catch (err) {
     console.error("Book confirm proxy error:", err);
-    return {
-      statusCode: 500,
-      body: JSON.stringify({
-        error: "Something went wrong booking that shipment",
-      }),
-    };
+    return jsonResponse(isTimeoutError(err) ? 504 : 500, {
+      error: isTimeoutError(err)
+        ? "The courier service is taking too long. Please check with FSI Logistics before trying again."
+        : "Something went wrong booking that shipment",
+    });
   }
 };

@@ -8,7 +8,8 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
-import { COUNTRIES, BOOKING_FEE_PERCENTAGE, waLink } from "../data/brand";
+import { COUNTRIES, waLink } from "../data/brand";
+import { regionForCountry } from "../data/rates";
 import Seo from "../components/Seo";
 
 function formatNaira(n: number) {
@@ -58,6 +59,8 @@ export default function Booking() {
   const [rateError, setRateError] = useState<string | null>(null);
   const [shipmentId, setShipmentId] = useState<string | null>(null);
   const [rates, setRates] = useState<Rate[]>([]);
+  // True when this destination has no rate card: Fsi quotes it on WhatsApp.
+  const [manualQuote, setManualQuote] = useState(false);
   const [selectedRate, setSelectedRate] = useState<Rate | null>(null);
 
   // Step 5 — confirm
@@ -68,7 +71,7 @@ export default function Booking() {
     carrierName: string | null;
   } | null>(null);
 
-  const resolvedCountry = country || customCountry.trim().toUpperCase();
+  const resolvedCountry = country || customCountry.trim();
 
   function canContinueStep1() {
     return customerName.trim() && customerPhone.trim() && customerEmail.trim();
@@ -89,8 +92,17 @@ export default function Booking() {
   }
 
   async function fetchRates() {
-    setRateLoading(true);
     setRateError(null);
+
+    // Countries without a rate card never reach the server: after the customer
+    // has filled in their details, they are sent to Fsi on WhatsApp.
+    if (!regionForCountry(resolvedCountry)) {
+      setManualQuote(true);
+      setStep(3);
+      return;
+    }
+
+    setRateLoading(true);
     try {
       const res = await fetch("/.netlify/functions/book-quote", {
         method: "POST",
@@ -123,6 +135,12 @@ export default function Booking() {
       }
 
       const data = await res.json();
+      if (data.manualQuote) {
+        setManualQuote(true);
+        setStep(3);
+        return;
+      }
+
       if (!data.rates || data.rates.length === 0) {
         setRateError(
           "No couriers currently serve that destination for this shipment."
@@ -131,6 +149,7 @@ export default function Booking() {
         return;
       }
 
+      setManualQuote(false);
       setShipmentId(data.shipmentId);
       setRates(data.rates);
       setStep(3);
@@ -150,9 +169,6 @@ export default function Booking() {
     setConfirmError(null);
 
     try {
-      const subtotal = selectedRate.amount ?? 0;
-      const total = subtotal + subtotal * BOOKING_FEE_PERCENTAGE;
-
       // NOTE: payment gateway integration (Paystack or Flutterwave) is
       // still pending Fsi's choice. This confirms the booking directly for
       // now — once a gateway is chosen, this should only run after a real
@@ -176,7 +192,7 @@ export default function Booking() {
             city: city.trim(),
             country: resolvedCountry,
           },
-          totalCharged: Math.round(total),
+          totalCharged: Math.round(selectedRate.amount ?? 0),
         }),
       });
 
@@ -205,9 +221,7 @@ export default function Booking() {
     }
   }
 
-  const subtotal = selectedRate?.amount ?? 0;
-  const bookingFee = subtotal * BOOKING_FEE_PERCENTAGE;
-  const total = subtotal + bookingFee;
+  const total = selectedRate?.amount ?? 0;
 
   return (
     <div className="pt-32 pb-24">
@@ -406,12 +420,13 @@ export default function Booking() {
                   </select>
                 </Field>
                 {!country && (
-                  <Field label="Country Code (2-letter)">
+                  <Field label="Country (e.g. Germany)">
                     <input
                       value={customCountry}
                       onChange={(e) => setCustomCountry(e.target.value)}
-                      maxLength={2}
-                      className="input uppercase"
+                      placeholder="e.g. Germany"
+                      maxLength={60}
+                      className="input"
                     />
                   </Field>
                 )}
@@ -505,13 +520,43 @@ export default function Booking() {
               exit={{ opacity: 0, x: -20 }}
               className="mt-10"
             >
+              {manualQuote ? (
+                <div className="flex flex-col items-center rounded-2xl border border-black/10 bg-white p-8 text-center">
+                  <p className="font-display text-lg font-semibold">
+                    We will quote this one personally
+                  </p>
+                  <p className="mt-2 max-w-md text-sm text-ink/60">
+                    We ship to {resolvedCountry}, and we price it by hand. Send
+                    your details to us on WhatsApp and we will reply with your
+                    price and next steps.
+                  </p>
+                  <a
+                    href={waLink(
+                      `Hello FSI Logistics, I'd like a quote to ship ${weight}kg to ${recipientFirstName} ${recipientLastName}, ${city}, ${state}, ${resolvedCountry}. Contents: ${description || "not stated"}. My name: ${customerName}, phone: ${customerPhone}.`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-6 flex items-center justify-center gap-2 rounded-full bg-green px-7 py-3.5 text-sm font-semibold text-white transition-transform hover:scale-[1.02]"
+                  >
+                    Continue on WhatsApp
+                  </a>
+                  <button
+                    onClick={() => {
+                      setManualQuote(false);
+                      setStep(2);
+                    }}
+                    className="mt-5 flex items-center gap-2 text-sm font-semibold text-ink/60"
+                  >
+                    <ArrowLeft className="h-4 w-4" /> Back
+                  </button>
+                </div>
+              ) : (
+              <>
               <p className="mb-4 text-xs font-semibold uppercase tracking-wide text-ink/40">
                 Choose your courier
               </p>
               <div className="space-y-3">
                 {rates.map((rate, i) => {
-                  const rSubtotal = rate.amount ?? 0;
-                  const rTotal = rSubtotal + rSubtotal * BOOKING_FEE_PERCENTAGE;
                   const isSelected = selectedRate?.rateId === rate.rateId;
                   return (
                     <button
@@ -533,7 +578,7 @@ export default function Booking() {
                           </p>
                         </div>
                         <p className="font-display text-xl font-bold text-magenta">
-                          {formatNaira(rTotal)}
+                          {formatNaira(rate.amount ?? 0)}
                         </p>
                       </div>
                     </button>
@@ -556,6 +601,8 @@ export default function Booking() {
                   Continue <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
+              </>
+              )}
             </motion.div>
           )}
 
@@ -600,14 +647,6 @@ export default function Booking() {
               </div>
 
               <div className="mt-5 space-y-2 border-t border-black/10 pt-5 text-sm">
-                <div className="flex justify-between text-ink/55">
-                  <span>Subtotal</span>
-                  <span>{formatNaira(subtotal)}</span>
-                </div>
-                <div className="flex justify-between text-ink/55">
-                  <span>Booking fee</span>
-                  <span>{formatNaira(bookingFee)}</span>
-                </div>
                 <div className="flex justify-between border-t border-black/10 pt-2 font-display text-lg font-bold text-ink">
                   <span>Total</span>
                   <span className="text-magenta">{formatNaira(total)}</span>

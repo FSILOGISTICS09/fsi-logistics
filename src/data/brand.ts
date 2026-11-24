@@ -16,15 +16,21 @@ export function waLink(message: string) {
 export const WA_DEFAULT_MESSAGE =
   "Hello FSI Logistics, I'd like to inquire about your logistics services.";
 
-// Fsi's own dispatch/hub address — confirmed the same as what's shown on the
-// Contact page. This is always the "pickup" side sent to Terminal for
-// international shipments (Fsi collects locally, then ships from here) —
-// never the customer's own address.
-// TODO: confirm exact zip/postal code with Fsi — left blank for now.
+// Fsi's own dispatch/hub address — the same as on the Contact page. This is
+// always the "pickup" side sent to Terminal for international shipments (Fsi
+// collects locally, then ships from here), never the customer's own address.
+//
+// The email is deliberately Fsi's own, not the customer's: Terminal sends the
+// booking email to the pickup address, and Fsi forward it to the customer on
+// WhatsApp.
+//
+// The city is "Ikeja" because Terminal only accepts cities from its own list
+// and "Ogba" isn't on it.
+// TODO: confirm the zip code with Fsi ("100271" is Ikeja's general code).
 export const HUB_ADDRESS = {
   first_name: "FSI",
   last_name: "Logistics",
-  email: "hello@fsilogistics.ng", // TODO: confirm real dispatch email with Fsi
+  email: "fsilogistics09@gmail.com",
   phone: BRAND.phones[0].replace(/\s/g, ""),
   line1: "Shop A114, Ogba Shopping Mall",
   line2: "beside Sunday Market",
@@ -55,13 +61,8 @@ export function buildPickupContact(
   };
 }
 
-// Placeholder until Fsi confirms their actual booking fee — this is the one
-// number to update once they decide. Structure (subtotal + separate fee
-// line) is confirmed; the amount is not.
-export const BOOKING_FEE_PERCENTAGE = 0.12;
-
-// Shared across Pricing and Booking — countries with confirmed working
-// Terminal integration during testing. "Other" falls back to manual entry.
+// Shared across Pricing and Booking. The first three have rate cards (see
+// src/data/rates.ts); "Other" is quoted by Fsi on WhatsApp.
 export const COUNTRIES = [
   { label: "United States", value: "US" },
   { label: "United Kingdom", value: "GB" },
