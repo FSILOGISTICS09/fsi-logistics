@@ -12,6 +12,7 @@ import type { Handler } from "@netlify/functions";
 import { buildPickupContact } from "../../src/data/brand";
 import { toInternationalPhone } from "../../src/utils/phone";
 import { quotesFor, regionForCountry } from "../../src/data/rates";
+import { sendAlert } from "../lib/alerts";
 import {
   EMAIL_PATTERN,
   TERMINAL_V1_BASE,
@@ -25,6 +26,38 @@ import {
 // Sanity limits so a bad or hostile request can't create nonsense shipments.
 const MAX_WEIGHT_KG = 100;
 const MAX_DECLARED_VALUE = 100_000_000;
+
+// Picks which of Terminal's rates books a card. Terminal can return several
+// rates for one carrier (for example FedEx at two speeds). "cheapest" takes the
+// lowest price; "fastest" takes the quickest and must be strictly faster than
+// the cheapest, otherwise there is no priority service to book.
+function businessDays(deliveryTime: unknown): number {
+  const match = /(\d+)/.exec(String(deliveryTime ?? ""));
+  return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+}
+
+function pickTerminalRate(
+  rates: Array<Record<string, unknown>>,
+  slug: string,
+  tier: "cheapest" | "fastest"
+): Record<string, unknown> | null {
+  const candidates = rates
+    .filter((rate) => rate.carrier_slug === slug)
+    .sort((a, b) => Number(a.amount) - Number(b.amount));
+  if (candidates.length === 0) return null;
+
+  const cheapest = candidates[0];
+  if (tier === "cheapest") return cheapest;
+
+  const fastest = [...candidates].sort(
+    (a, b) =>
+      businessDays(a.delivery_time) - businessDays(b.delivery_time) ||
+      Number(b.amount) - Number(a.amount)
+  )[0];
+  return businessDays(fastest.delivery_time) < businessDays(cheapest.delivery_time)
+    ? fastest
+    : null;
+}
 
 export const handler: Handler = async (event) => {
   if (event.httpMethod !== "POST") {
@@ -217,37 +250,52 @@ export const handler: Handler = async (event) => {
     }
 
     // The customer pays Fsi's card price. Terminal's rate is only used to book
-    // the courier, and it must exist and cost no more than the card price.
-    const sanitizedRates = cardQuotes.flatMap((quote) => {
-      const match = rates.find((r: Record<string, unknown>) =>
-        `${r.carrier_slug ?? ""} ${r.carrier_name ?? ""}`
-          .toLowerCase()
-          .includes(quote.carrier)
-      );
-      if (!match) return [];
+    // the courier. Each card names the Terminal carrier it books with (and, where
+    // Terminal returns several rates for one carrier, which of them), and that
+    // rate must cost no more than the card price. If it does, or its cost can't
+    // be compared, the courier is hidden and Fsi is alerted to update the card.
+    const sanitizedRates: Array<Record<string, unknown>> = [];
+    const problems: string[] = [];
 
-      const terminalCost = Number(match.amount);
-      if (match.currency === "NGN" && terminalCost > quote.price) {
-        console.warn(
-          `Hiding ${quote.cardId}: Terminal cost ${terminalCost} is above card price ${quote.price}`
-        );
-        return [];
+    for (const quote of cardQuotes) {
+      const match = pickTerminalRate(rates, quote.terminalSlug, quote.terminalTier);
+      if (!match) {
+        problems.push(`${quote.cardId}: Terminal has no matching "${quote.terminalSlug}" rate`);
+        continue;
       }
 
-      return [
-        {
-          cardId: quote.cardId,
-          carrierName: quote.label,
-          carrierSlug: match.carrier_slug ?? null,
-          amount: quote.price,
-          currency: "NGN",
-          deliveryTime: quote.deliveryTime ?? match.delivery_time ?? null,
-          pickupTime: match.pickup_time ?? null,
-          dropoffRequired: match.dropoff_required ?? false,
-          rateId: match.rate_id ?? null,
-        },
-      ];
-    });
+      const terminalCost = Number(match.amount);
+      if (match.currency !== "NGN" || !Number.isFinite(terminalCost)) {
+        problems.push(`${quote.cardId}: Terminal returned ${String(match.currency)} ${String(match.amount)}, which can't be compared`);
+        continue;
+      }
+      if (terminalCost > quote.price) {
+        problems.push(
+          `${quote.cardId}: Terminal now costs ₦${Math.round(terminalCost).toLocaleString()} but your price is ₦${quote.price.toLocaleString()} (${weight}kg to ${country})`
+        );
+        continue;
+      }
+
+      sanitizedRates.push({
+        cardId: quote.cardId,
+        carrierName: quote.label,
+        carrierSlug: match.carrier_slug ?? null,
+        amount: quote.price,
+        currency: "NGN",
+        deliveryTime: quote.deliveryTime ?? match.delivery_time ?? null,
+        pickupTime: match.pickup_time ?? null,
+        dropoffRequired: match.dropoff_required ?? false,
+        rateId: match.rate_id ?? null,
+      });
+    }
+
+    if (problems.length > 0) {
+      await sendAlert(
+        problems.map((problem) => problem.split(":")[0]).sort().join(","),
+        "a courier was hidden on the booking page",
+        `${problems.join("\n")}\n\nUpdate the matching price in src/data/rates.ts.`
+      );
+    }
 
     if (sanitizedRates.length === 0) {
       return jsonResponse(200, { manualQuote: true });

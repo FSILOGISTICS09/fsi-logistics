@@ -76,6 +76,7 @@ export const NAV_LINKS = [
   { label: "Services", to: "/services" },
   { label: "International", to: "/international" },
   { label: "Pricing", to: "/pricing" },
+  { label: "Cargo", to: "/cargo" },
   { label: "Book a Shipment", to: "/booking" },
   { label: "Tracking", to: "/tracking" },
   { label: "Contact", to: "/contact" },

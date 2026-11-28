@@ -6,6 +6,7 @@ import Services from "./pages/Services";
 import International from "./pages/International";
 import Pricing from "./pages/Pricing";
 import Booking from "./pages/Booking";
+import Cargo from "./pages/Cargo";
 import Tracking from "./pages/Tracking";
 import Contact from "./pages/Contact";
 
@@ -20,6 +21,7 @@ export default function App() {
           <Route path="/international" element={<International />} />
           <Route path="/pricing" element={<Pricing />} />
           <Route path="/booking" element={<Booking />} />
+          <Route path="/cargo" element={<Cargo />} />
           <Route path="/tracking" element={<Tracking />} />
           <Route path="/contact" element={<Contact />} />
         </Route>

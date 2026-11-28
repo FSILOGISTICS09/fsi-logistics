@@ -11,6 +11,8 @@ import {
 import { COUNTRIES, waLink } from "../data/brand";
 import { regionForCountry } from "../data/rates";
 import Seo from "../components/Seo";
+import WeightInput from "../components/WeightInput";
+import ShipmentNoticeModal from "../components/ShipmentNoticeModal";
 
 function formatNaira(n: number) {
   return `₦${Math.round(n).toLocaleString()}`;
@@ -36,7 +38,6 @@ export default function Booking() {
   // Step 1 — customer's own details
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [customerEmail, setCustomerEmail] = useState("");
 
   // Step 2 — recipient + package
   const [recipientFirstName, setRecipientFirstName] = useState("");
@@ -61,6 +62,8 @@ export default function Booking() {
   const [rates, setRates] = useState<Rate[]>([]);
   // True when this destination has no rate card: Fsi quotes it on WhatsApp.
   const [manualQuote, setManualQuote] = useState(false);
+  // The notice shows on every visit to this page, before anything can be booked.
+  const [noticeAccepted, setNoticeAccepted] = useState(false);
   const [selectedRate, setSelectedRate] = useState<Rate | null>(null);
 
   // Step 5 — confirm
@@ -74,7 +77,7 @@ export default function Booking() {
   const resolvedCountry = country || customCountry.trim();
 
   function canContinueStep1() {
-    return customerName.trim() && customerPhone.trim() && customerEmail.trim();
+    return customerName.trim() && customerPhone.trim();
   }
 
   function canContinueStep2() {
@@ -184,7 +187,6 @@ export default function Booking() {
           customer: {
             name: customerName.trim(),
             phone: customerPhone.trim(),
-            email: customerEmail.trim(),
           },
           recipient: {
             firstName: recipientFirstName.trim(),
@@ -225,6 +227,9 @@ export default function Booking() {
 
   return (
     <div className="pt-32 pb-24">
+      {!noticeAccepted && (
+        <ShipmentNoticeModal onAccept={() => setNoticeAccepted(true)} />
+      )}
       <Seo
         title="Book a Shipment"
         description="Book your international shipment directly with FSI Logistics — choose your courier, see the real price, and get a tracking number instantly."
@@ -304,7 +309,7 @@ export default function Booking() {
                 Your details
               </h2>
               <p className="mt-1 text-sm text-ink/55">
-                So we know who's booking, and can reach you about pickup.
+                So we know who is booking and can reach you about your shipment.
               </p>
               <div className="mt-6 grid gap-5">
                 <Field label="Your Full Name">
@@ -319,14 +324,6 @@ export default function Booking() {
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="+234..."
-                    className="input"
-                  />
-                </Field>
-                <Field label="Your Email">
-                  <input
-                    type="email"
-                    value={customerEmail}
-                    onChange={(e) => setCustomerEmail(e.target.value)}
                     className="input"
                   />
                 </Field>
@@ -454,16 +451,9 @@ export default function Booking() {
                     className="input"
                   />
                 </Field>
-                <Field label={`Package Weight — ${weight}kg`}>
-                  <input
-                    type="range"
-                    min={1}
-                    max={100}
-                    value={weight}
-                    onChange={(e) => setWeight(Number(e.target.value))}
-                    className="w-full accent-magenta"
-                  />
-                </Field>
+                <Field label="Package Weight">
+                <WeightInput value={weight} onChange={setWeight} max={100} />
+              </Field>
                 <Field label="Declared Value (₦)">
                   <input
                     type="number"
@@ -703,6 +693,10 @@ export default function Booking() {
               </h2>
               <p className="mt-2 text-ink/60">
                 Shipping with {booked.carrierName || "your chosen courier"}.
+              </p>
+              <p className="mt-3 max-w-md text-sm text-ink/55">
+                FSI Logistics will send your shipment ID to you on WhatsApp
+                shortly. Use it on the tracking page to follow your parcel.
               </p>
               {booked.trackingNumber && (
                 <p className="mt-4 rounded-full bg-black/[0.04] px-5 py-2 font-mono text-sm">

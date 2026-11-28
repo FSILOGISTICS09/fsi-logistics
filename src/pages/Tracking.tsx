@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search,
@@ -13,6 +14,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { waLink } from "../data/brand";
+import { CARGO_STATUSES, cargoStageIndex } from "../data/cargo";
 import Seo from "../components/Seo";
 
 const STATUSES = [
@@ -58,8 +60,20 @@ interface TrackingApiResponse {
   events: TrackingEvent[];
 }
 
+interface CargoUpdate {
+  status: string;
+  note: string;
+  updated: string;
+}
+
+interface CargoTrackingResponse {
+  current: CargoUpdate;
+  history: CargoUpdate[];
+}
+
 type LookupState =
   | { kind: "idle" }
+  | { kind: "cargo"; data: CargoTrackingResponse }
   | { kind: "loading" }
   | { kind: "not-found" }
   | { kind: "error"; message: string }
@@ -71,13 +85,59 @@ export default function Tracking() {
   const [submitted, setSubmitted] = useState("");
   const [state, setState] = useState<LookupState>({ kind: "idle" });
 
-  async function handleTrack(e: React.FormEvent) {
+  const [searchParams] = useSearchParams();
+
+  // A link like /tracking?number=FSI-CG-ABC234 (from the cargo confirmation
+  // page) fills the box and looks the cargo up straight away.
+  useEffect(() => {
+    const fromLink = searchParams.get("number")?.trim();
+    if (fromLink) {
+      setValue(fromLink);
+      void lookUp(fromLink);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function handleTrack(e: React.FormEvent) {
     e.preventDefault();
-    const trimmed = value.trim();
+    void lookUp(value);
+  }
+
+  async function lookUp(rawNumber: string) {
+    const trimmed = rawNumber.trim();
     if (!trimmed) return;
 
     setSubmitted(trimmed.toUpperCase());
     setState({ kind: "loading" });
+
+    // Cargo codes (FSI-CG-...) live in Fsi's tracking Sheet, not in Terminal.
+    if (/^FSI-CG-/i.test(trimmed)) {
+      try {
+        const res = await fetch(
+          `/.netlify/functions/cargo-track?code=${encodeURIComponent(trimmed)}`
+        );
+        if (res.status === 404) {
+          setState({ kind: "not-found" });
+          return;
+        }
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          setState({
+            kind: "error",
+            message: body?.error || "Something went wrong looking that up.",
+          });
+          return;
+        }
+        setState({ kind: "cargo", data: await res.json() });
+      } catch (err) {
+        console.error("Cargo tracking lookup failed:", err);
+        setState({
+          kind: "error",
+          message: "Couldn't reach our tracking service. Please try again shortly.",
+        });
+      }
+      return;
+    }
 
     try {
       const res = await fetch(
@@ -152,7 +212,7 @@ export default function Tracking() {
             <input
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder="e.g. FSI-88291"
+              placeholder="e.g. SH-ABC123 or FSI-CG-ABC234"
               className="w-full rounded-full border border-black/15 bg-white py-3.5 pl-11 pr-4 text-sm text-ink outline-none focus:border-magenta"
             />
           </div>
@@ -236,6 +296,10 @@ export default function Tracking() {
               </p>
               <p className="mt-1.5 text-sm text-ink/55">{state.message}</p>
             </motion.div>
+          )}
+
+          {state.kind === "cargo" && (
+            <CargoResult key={submitted} code={submitted} data={state.data} />
           )}
 
           {state.kind === "found" && (
@@ -398,5 +462,111 @@ export default function Tracking() {
         </AnimatePresence>
       </div>
     </div>
+  );
+}
+
+function CargoResult({ code, data }: { code: string; data: CargoTrackingResponse }) {
+  const stageIndex = cargoStageIndex(data.current.status);
+  const progressPct =
+    stageIndex >= 0 ? (stageIndex / (CARGO_STATUSES.length - 1)) * 100 : 0;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -10 }}
+      transition={{ duration: 0.4 }}
+      className="mt-14 rounded-2xl border border-black/10 bg-white p-7 shadow-sm sm:p-9"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-mono text-xs text-ink/40">{code}</p>
+          <p className="mt-1 text-lg font-semibold text-ink">Cargo shipment</p>
+        </div>
+        <span className="rounded-full bg-green/10 px-4 py-1.5 text-xs font-semibold text-green">
+          {data.current.status}
+        </span>
+      </div>
+
+      {data.current.note && (
+        <p className="mt-5 text-sm text-ink/65">{data.current.note}</p>
+      )}
+      {data.current.updated && (
+        <p className="mt-1 text-xs text-ink/40">Updated {data.current.updated}</p>
+      )}
+
+      <div className="mt-8 h-1.5 w-full overflow-hidden rounded-full bg-black/5">
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${progressPct}%` }}
+          transition={{ duration: 1, ease: "easeOut" }}
+          className="h-full rounded-full bg-gradient-to-r from-magenta to-gold"
+        />
+      </div>
+
+      <div className="mt-9 space-y-5">
+        {CARGO_STATUSES.map((stage, index) => {
+          const done = index < stageIndex;
+          const current = index === stageIndex;
+          return (
+            <div key={stage.label} className="flex items-center gap-4">
+              <div
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${
+                  done
+                    ? "border-green/30 bg-green/10 text-green"
+                    : current
+                    ? "border-magenta/30 bg-magenta/10 text-magenta"
+                    : "border-black/10 bg-black/[0.02] text-ink/30"
+                }`}
+              >
+                {done ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-3 w-3" />}
+              </div>
+              <p
+                className={`flex-1 text-sm font-medium ${
+                  current ? "text-ink" : done ? "text-ink/70" : "text-ink/35"
+                }`}
+              >
+                {stage.label}
+              </p>
+              {current && (
+                <span className="text-[11px] font-medium uppercase tracking-wide text-magenta">
+                  Current
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {data.history.length > 0 && (
+        <div className="mt-8 border-t border-black/10 pt-6">
+          <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-ink/40">
+            Earlier updates
+          </p>
+          <ul className="space-y-3">
+            {data.history.map((update, index) => (
+              <li key={index} className="flex items-start justify-between gap-3 text-xs text-ink/60">
+                <span>
+                  {update.status}
+                  {update.note ? ` — ${update.note}` : ""}
+                </span>
+                {update.updated && <span className="shrink-0 text-ink/35">{update.updated}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="mt-9 border-t border-black/10 pt-6">
+        <a
+          href={waLink(`Hello FSI Logistics, I'd like an update on my cargo ${code}.`)}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-block rounded-full bg-green px-5 py-2.5 text-xs font-semibold text-white"
+        >
+          Ask on WhatsApp
+        </a>
+      </div>
+    </motion.div>
   );
 }

@@ -5,6 +5,7 @@ import { MessageCircle, Search } from "lucide-react";
 import { waLink, COUNTRIES } from "../data/brand";
 import { quotesFor, regionForCountry, type CardQuote } from "../data/rates";
 import Seo from "../components/Seo";
+import WeightInput from "../components/WeightInput";
 
 function formatNaira(n: number) {
   return `₦${Math.round(n).toLocaleString()}`;
@@ -96,16 +97,9 @@ export default function Pricing() {
               </Field>
             )}
 
-            <Field label={`Package Weight — ${weight}kg`}>
-              <input
-                type="range"
-                min={1}
-                max={30}
-                value={weight}
-                onChange={(e) => setWeight(Number(e.target.value))}
-                className="w-full accent-magenta"
-              />
-            </Field>
+            <Field label="Package Weight">
+                <WeightInput value={weight} onChange={setWeight} max={100} />
+              </Field>
 
           </div>
 
@@ -172,6 +166,13 @@ export default function Pricing() {
                 courier once your package reaches its destination. Insurance is
                 highly recommended. FSI Logistics has no control over delays
                 caused by airlines or customs clearance.
+              </p>
+              <p className="mt-4 text-xs text-ink/50">
+                Sending something heavy and not in a hurry?{" "}
+                <Link to="/cargo" className="font-semibold text-magenta">
+                  See our cargo rates
+                </Link>
+                .
               </p>
             </motion.div>
           )}

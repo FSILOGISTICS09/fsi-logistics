@@ -42,7 +42,6 @@ async function notifyFsi(data: {
   trackingNumber: string | null;
   customerName: string;
   customerPhone: string;
-  customerEmail: string;
   recipientName: string;
   recipientLocation: string;
   carrierName: string | null;
@@ -69,7 +68,6 @@ async function notifyFsi(data: {
         tracking_number: data.trackingNumber || "Not yet available",
         customer_name: data.customerName,
         customer_phone: data.customerPhone,
-        customer_email: data.customerEmail,
         recipient: data.recipientName,
         destination: data.recipientLocation,
         carrier: data.carrierName || "Unknown",
@@ -116,21 +114,19 @@ export const handler: Handler = async (event) => {
   const dropoffRequired = payload.dropoffRequired === true;
   const customerName = cleanText(customer?.name);
   const customerPhone = cleanText(customer?.phone, 30);
-  const customerEmail = cleanText(customer?.email);
   const totalCharged =
     typeof payload.totalCharged === "number" && Number.isFinite(payload.totalCharged)
       ? payload.totalCharged
       : undefined;
 
-  if (!shipmentId || !rateId || !customerName || !customerPhone || !customerEmail) {
+  if (!shipmentId || !rateId || !customerName || !customerPhone) {
     return jsonResponse(400, { error: "Missing required confirmation details" });
   }
 
   if (
     !SHIPMENT_ID.test(shipmentId) ||
     !RATE_ID.test(rateId) ||
-    (carrierSlug && !CARRIER_SLUG.test(carrierSlug)) ||
-    !EMAIL_PATTERN.test(customerEmail)
+    (carrierSlug && !CARRIER_SLUG.test(carrierSlug))
   ) {
     return jsonResponse(400, { error: "Invalid confirmation details" });
   }
@@ -203,7 +199,6 @@ export const handler: Handler = async (event) => {
       trackingNumber,
       customerName,
       customerPhone,
-      customerEmail,
       recipientName:
         `${cleanText(recipient?.firstName) || ""} ${
           cleanText(recipient?.lastName) || ""

@@ -23,6 +23,11 @@ export interface RateCard {
   label: string;
   region: CardRegion;
   deliveryTime: string | null;
+  // Which Terminal rate books this card. `terminalSlug` is Terminal's own
+  // carrier_slug. When Terminal returns several rates for that slug, "cheapest"
+  // takes the lowest-priced one and "fastest" the quickest (the dearer one).
+  terminalSlug: string;
+  terminalTier: "cheapest" | "fastest";
   steps: ReadonlyArray<readonly [number, number]>;
   perKg?: ReadonlyArray<PerKgBand>;
 }
@@ -91,10 +96,10 @@ const ARAMEX_UK: RateCard["steps"] = [
 ];
 
 export const RATE_CARDS: ReadonlyArray<RateCard> = [
-  { id: "ups-gb", carrier: "ups", label: "UPS", region: "GB", deliveryTime: "8 working days", steps: UPS_UK },
-  { id: "ups-us-ca", carrier: "ups", label: "UPS", region: "US_CA", deliveryTime: "8 working days", steps: UPS_US_CA },
+  { id: "ups-gb", carrier: "ups", terminalSlug: "ups", terminalTier: "cheapest", label: "UPS", region: "GB", deliveryTime: "8 working days", steps: UPS_UK },
+  { id: "ups-us-ca", carrier: "ups", terminalSlug: "ups", terminalTier: "cheapest", label: "UPS", region: "US_CA", deliveryTime: "8 working days", steps: UPS_US_CA },
   {
-    id: "fedex-gb", carrier: "fedex", label: "FedEx", region: "GB", deliveryTime: null, steps: FEDEX_UK,
+    id: "fedex-gb", carrier: "fedex", terminalSlug: "fedex", terminalTier: "cheapest", label: "FedEx", region: "GB", deliveryTime: null, steps: FEDEX_UK,
     perKg: [
       { fromKg: 21, toKg: 30, pricePerKg: 15300 },
       { fromKg: 31, toKg: 40, pricePerKg: 14300 },
@@ -103,7 +108,7 @@ export const RATE_CARDS: ReadonlyArray<RateCard> = [
     ],
   },
   {
-    id: "fedex-us-ca", carrier: "fedex", label: "FedEx", region: "US_CA", deliveryTime: null, steps: FEDEX_US_CA,
+    id: "fedex-us-ca", carrier: "fedex", terminalSlug: "fedex", terminalTier: "cheapest", label: "FedEx", region: "US_CA", deliveryTime: null, steps: FEDEX_US_CA,
     perKg: [
       { fromKg: 21, toKg: 30, pricePerKg: 19500 },
       { fromKg: 31, toKg: 40, pricePerKg: 18200 },
@@ -111,23 +116,23 @@ export const RATE_CARDS: ReadonlyArray<RateCard> = [
       { fromKg: 61, toKg: 100, pricePerKg: 15000 },
     ],
   },
-  { id: "fedex-priority-gb", carrier: "fedex", label: "FedEx Priority", region: "GB", deliveryTime: "4–6 working days", steps: FEDEX_PRIORITY_UK },
-  { id: "fedex-priority-us-ca", carrier: "fedex", label: "FedEx Priority", region: "US_CA", deliveryTime: "4–6 working days", steps: FEDEX_PRIORITY_US },
+  { id: "fedex-priority-gb", carrier: "fedex", terminalSlug: "fedex", terminalTier: "fastest", label: "FedEx Priority", region: "GB", deliveryTime: "4–6 working days", steps: FEDEX_PRIORITY_UK },
+  { id: "fedex-priority-us-ca", carrier: "fedex", terminalSlug: "fedex", terminalTier: "fastest", label: "FedEx Priority", region: "US_CA", deliveryTime: "4–6 working days", steps: FEDEX_PRIORITY_US },
   {
-    id: "dhl-gb", carrier: "dhl", label: "DHL", region: "GB", deliveryTime: null, steps: DHL_UK,
+    id: "dhl-gb", carrier: "dhl", terminalSlug: "dhl-ng", terminalTier: "cheapest", label: "DHL", region: "GB", deliveryTime: null, steps: DHL_UK,
     perKg: [
       { fromKg: 21, toKg: 25, pricePerKg: 25000 },
       { fromKg: 26, toKg: 30, pricePerKg: 27000 },
     ],
   },
   {
-    id: "dhl-us-ca", carrier: "dhl", label: "DHL", region: "US_CA", deliveryTime: null, steps: DHL_US_CA,
+    id: "dhl-us-ca", carrier: "dhl", terminalSlug: "dhl-ng", terminalTier: "cheapest", label: "DHL", region: "US_CA", deliveryTime: null, steps: DHL_US_CA,
     perKg: [
       { fromKg: 21, toKg: 25, pricePerKg: 28500 },
       { fromKg: 26, toKg: 30, pricePerKg: 30000 },
     ],
   },
-  { id: "aramex-gb", carrier: "aramex", label: "Aramex", region: "GB", deliveryTime: "4–6 working days", steps: ARAMEX_UK },
+  { id: "aramex-gb", carrier: "aramex", terminalSlug: "aramex", terminalTier: "cheapest", label: "Aramex", region: "GB", deliveryTime: "4–6 working days", steps: ARAMEX_UK },
 ];
 
 /** Countries that have rate cards. Everything else is quoted by Fsi on WhatsApp. */
@@ -165,6 +170,8 @@ export interface CardQuote {
   carrier: RateCard["carrier"];
   label: string;
   deliveryTime: string | null;
+  terminalSlug: string;
+  terminalTier: RateCard["terminalTier"];
   price: number;
 }
 
@@ -183,9 +190,40 @@ export function quotesFor(countryCode: string, weightKg: number): CardQuote[] {
             carrier: card.carrier,
             label: card.label,
             deliveryTime: card.deliveryTime,
+            terminalSlug: card.terminalSlug,
+            terminalTier: card.terminalTier,
             price,
           };
     })
     .filter((quote): quote is CardQuote => quote !== null)
     .sort((a, b) => a.price - b.price);
 }
+
+// Catches a bad edit straight away (in the browser console and in the Netlify
+// function logs) instead of quietly charging customers the wrong price.
+function assertRateCardsValid() {
+  for (const card of RATE_CARDS) {
+    let previousKg = 0;
+    let previousPrice = 0;
+    for (const [upToKg, price] of card.steps) {
+      if (!(upToKg > previousKg) || !(price > previousPrice)) {
+        throw new Error(
+          `Rate card "${card.id}" is out of order at ${upToKg}kg: weights and prices must both go up.`
+        );
+      }
+      previousKg = upToKg;
+      previousPrice = price;
+    }
+    for (const band of card.perKg ?? []) {
+      if (band.fromKg <= previousKg) {
+        throw new Error(`Rate card "${card.id}" has a per-kg band at ${band.fromKg}kg that overlaps the weights before it.`);
+      }
+      if (!(band.pricePerKg > 0) || band.toKg < band.fromKg) {
+        throw new Error(`Rate card "${card.id}" has an invalid per-kg band at ${band.fromKg}kg.`);
+      }
+      previousKg = band.toKg;
+    }
+  }
+}
+
+assertRateCardsValid();
