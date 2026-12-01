@@ -137,8 +137,8 @@ export default function Cargo() {
             Ship heavy items by the kilo
           </h1>
           <p className="mt-5 text-lg text-ink/60">
-            Cargo is slower than express courier and much cheaper per kilo. See your price,
-            register the cargo and track it online.
+            Lower rates per kilo for bulk shipments to the UK, USA and Canada. Get your
+            price and track every stage online.
           </p>
         </div>
 

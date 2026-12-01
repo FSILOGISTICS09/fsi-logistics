@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { COUNTRIES, waLink } from "../data/brand";
 import { regionForCountry } from "../data/rates";
+import { phoneProblem } from "../utils/phone";
+import { openPaystackPopup } from "../utils/paystack";
 import Seo from "../components/Seo";
 import WeightInput from "../components/WeightInput";
 import ShipmentNoticeModal from "../components/ShipmentNoticeModal";
@@ -26,6 +28,9 @@ interface Rate {
   deliveryTime: string | null;
   dropoffRequired: boolean;
   rateId: string | null;
+  // Proof, signed by our server, of this price for this courier. Sent back when
+  // paying so the browser can't change the amount.
+  quoteToken: string;
 }
 
 type Step = 1 | 2 | 3 | 4 | 5;
@@ -58,7 +63,6 @@ export default function Booking() {
   // Step 3 — rates
   const [rateLoading, setRateLoading] = useState(false);
   const [rateError, setRateError] = useState<string | null>(null);
-  const [shipmentId, setShipmentId] = useState<string | null>(null);
   const [rates, setRates] = useState<Rate[]>([]);
   // True when this destination has no rate card: Fsi quotes it on WhatsApp.
   const [manualQuote, setManualQuote] = useState(false);
@@ -69,6 +73,9 @@ export default function Booking() {
   // Step 5 — confirm
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  // Set when the customer has paid but the booking couldn't be completed
+  // automatically: Fsi has been alerted and will contact them.
+  const [heldReference, setHeldReference] = useState<string | null>(null);
   const [booked, setBooked] = useState<{
     trackingNumber: string | null;
     carrierName: string | null;
@@ -96,6 +103,14 @@ export default function Booking() {
 
   async function fetchRates() {
     setRateError(null);
+
+    const phoneIssue =
+      phoneProblem(customerPhone, "NG")?.replace("That", "Your") ??
+      phoneProblem(recipientPhone, resolvedCountry);
+    if (phoneIssue) {
+      setRateError(phoneIssue);
+      return;
+    }
 
     // Countries without a rate card never reach the server: after the customer
     // has filled in their details, they are sent to Fsi on WhatsApp.
@@ -153,7 +168,6 @@ export default function Booking() {
       }
 
       setManualQuote(false);
-      setShipmentId(data.shipmentId);
       setRates(data.rates);
       setStep(3);
     } catch (err) {
@@ -166,59 +180,100 @@ export default function Booking() {
     }
   }
 
-  async function handleConfirm() {
-    if (!shipmentId || !selectedRate) return;
+  // Asks our server to book the shipment for a payment Paystack says went
+  // through. The server checks the payment with Paystack itself.
+  async function finishBooking(reference: string) {
     setConfirming(true);
     setConfirmError(null);
 
     try {
-      // NOTE: payment gateway integration (Paystack or Flutterwave) is
-      // still pending Fsi's choice. This confirms the booking directly for
-      // now — once a gateway is chosen, this should only run after a real
-      // successful payment callback, not immediately on click.
-      const res = await fetch("/.netlify/functions/book-confirm", {
+      // If the booking is still being finished (for example by the webhook),
+      // wait a moment and ask again.
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const res = await fetch("/.netlify/functions/book-confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reference }),
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+          setConfirmError(
+            `${data?.error || "Something went wrong finishing your booking."} Your payment reference is ${reference}.`
+          );
+          return;
+        }
+        if (data.status === "booked") {
+          setBooked({
+            trackingNumber: data.trackingNumber,
+            carrierName: data.carrierName,
+          });
+          setStep(5);
+          return;
+        }
+        if (data.status === "held") {
+          setHeldReference(reference);
+          setStep(5);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      setConfirmError(
+        `Your payment went through, but we are still finishing your booking. Please contact FSI Logistics with your reference ${reference}.`
+      );
+    } catch (err) {
+      console.error("Finishing booking failed:", err);
+      setConfirmError(
+        `Your payment went through, but we couldn't confirm the booking. Please contact FSI Logistics with your reference ${reference}.`
+      );
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  async function handlePay() {
+    if (!selectedRate) return;
+    setConfirming(true);
+    setConfirmError(null);
+
+    try {
+      const res = await fetch("/.netlify/functions/paystack-init", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          shipmentId,
-          rateId: selectedRate.rateId,
-          carrierSlug: selectedRate.carrierSlug,
-          dropoffRequired: selectedRate.dropoffRequired,
-          customer: {
-            name: customerName.trim(),
-            phone: customerPhone.trim(),
-          },
+          quoteToken: selectedRate.quoteToken,
+          customer: { name: customerName.trim(), phone: customerPhone.trim() },
           recipient: {
             firstName: recipientFirstName.trim(),
             lastName: recipientLastName.trim(),
             city: city.trim(),
             country: resolvedCountry,
           },
-          totalCharged: Math.round(selectedRate.amount ?? 0),
         }),
       });
-
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setConfirmError(
-          body?.error || "Something went wrong confirming your booking."
-        );
+        setConfirmError(data?.error || "We couldn't start the payment. Please try again.");
         setConfirming(false);
         return;
       }
 
-      const data = await res.json();
-      setBooked({
-        trackingNumber: data.trackingNumber,
-        carrierName: data.carrierName,
+      await openPaystackPopup(data.accessCode, {
+        onSuccess: (transaction) => {
+          void finishBooking(transaction.reference || data.reference);
+        },
+        onCancel: () => {
+          setConfirmError("Payment cancelled. You have not been charged.");
+          setConfirming(false);
+        },
+        onError: (error) => {
+          setConfirmError(error.message || "The payment window couldn't load. Please try again.");
+          setConfirming(false);
+        },
       });
-      setStep(5);
     } catch (err) {
-      console.error("Confirm booking failed:", err);
-      setConfirmError(
-        "Couldn't reach our booking service. Please try again shortly."
-      );
-    } finally {
+      console.error("Starting payment failed:", err);
+      setConfirmError("Couldn't start the payment. Please check your connection and try again.");
       setConfirming(false);
     }
   }
@@ -605,7 +660,7 @@ export default function Booking() {
               className="mt-10 rounded-2xl border border-black/10 bg-white p-7 sm:p-8"
             >
               <h2 className="font-display text-lg font-semibold">
-                Review & confirm
+                Review & pay
               </h2>
 
               <div className="mt-5 space-y-3 border-t border-black/10 pt-5 text-sm">
@@ -665,18 +720,48 @@ export default function Booking() {
                   <ArrowLeft className="h-4 w-4" /> Back
                 </button>
                 <button
-                  onClick={handleConfirm}
+                  onClick={handlePay}
                   disabled={confirming}
                   className="flex items-center justify-center gap-2 rounded-full bg-magenta px-7 py-3.5 text-sm font-semibold text-white transition-transform hover:scale-[1.02] disabled:opacity-60"
                 >
                   {confirming ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : null}
-                  {confirming
-                    ? "Booking…"
-                    : `Confirm & Book — ${formatNaira(total)}`}
+                  {confirming ? "Processing…" : `Pay ${formatNaira(total)}`}
                 </button>
               </div>
+            </motion.div>
+          )}
+
+          {step === 5 && heldReference && (
+            <motion.div
+              key="step5-held"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mt-10 flex flex-col items-center rounded-2xl border border-black/10 bg-white p-9 text-center"
+            >
+              <CheckCircle2 className="h-12 w-12 text-green" />
+              <h2 className="mt-4 font-display text-2xl font-bold">
+                Payment received
+              </h2>
+              <p className="mt-3 max-w-md text-sm text-ink/60">
+                Thank you. We are finishing your booking and FSI Logistics will
+                contact you on WhatsApp shortly to confirm it. You do not need
+                to pay again.
+              </p>
+              <p className="mt-4 rounded-full bg-black/[0.04] px-5 py-2 font-mono text-sm">
+                {heldReference}
+              </p>
+              <a
+                href={waLink(
+                  `Hello FSI Logistics, I paid for a shipment. My payment reference is ${heldReference}.`
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-7 rounded-full bg-green px-6 py-3 text-sm font-semibold text-white"
+              >
+                Message Us
+              </a>
             </motion.div>
           )}
 

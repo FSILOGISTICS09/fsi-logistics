@@ -10,9 +10,10 @@
 
 import type { Handler } from "@netlify/functions";
 import { buildPickupContact } from "../../src/data/brand";
-import { toInternationalPhone } from "../../src/utils/phone";
+import { phoneProblem, toInternationalPhone } from "../../src/utils/phone";
 import { quotesFor, regionForCountry } from "../../src/data/rates";
 import { sendAlert } from "../lib/alerts";
+import { quoteSigningSecret, signQuote } from "../lib/quote-token";
 import {
   EMAIL_PATTERN,
   TERMINAL_V1_BASE,
@@ -54,7 +55,8 @@ function pickTerminalRate(
       businessDays(a.delivery_time) - businessDays(b.delivery_time) ||
       Number(b.amount) - Number(a.amount)
   )[0];
-  return businessDays(fastest.delivery_time) < businessDays(cheapest.delivery_time)
+  return businessDays(fastest.delivery_time) <
+    businessDays(cheapest.delivery_time)
     ? fastest
     : null;
 }
@@ -92,7 +94,8 @@ export const handler: Handler = async (event) => {
   const state = cleanText(recipient?.state);
   const country = cleanText(recipient?.country, 60)?.toUpperCase();
   const zip = cleanText(recipient?.zip, 20) ?? "";
-  const description = cleanText(parcel?.description, 200) ?? "Personal shipment";
+  const description =
+    cleanText(parcel?.description, 200) ?? "Personal shipment";
   const weight = Number(parcel?.weight);
   const value = parcel?.value === undefined ? 1 : Number(parcel.value);
 
@@ -111,13 +114,21 @@ export const handler: Handler = async (event) => {
     return jsonResponse(400, { error: "Missing required booking details" });
   }
 
+  const phoneIssue =
+    phoneProblem(customerPhone, "NG")?.replace("That", "Your") ??
+    phoneProblem(recipientPhone, country);
+  if (phoneIssue) {
+    return jsonResponse(400, { error: phoneIssue });
+  }
+
   if (!EMAIL_PATTERN.test(recipientEmail)) {
     return jsonResponse(400, { error: "Please enter a valid recipient email" });
   }
 
   if (!/^[A-Z]{2}$/.test(country)) {
     return jsonResponse(400, {
-      error: "Please enter the destination country as a 2-letter code, for example DE",
+      error:
+        "Please enter the destination country as a 2-letter code, for example DE",
     });
   }
 
@@ -137,6 +148,16 @@ export const handler: Handler = async (event) => {
     return jsonResponse(200, { manualQuote: true });
   }
 
+  const signingSecret = quoteSigningSecret();
+  if (!signingSecret) {
+    console.error(
+      "QUOTE_SIGNING_SECRET is missing or shorter than 32 characters"
+    );
+    return jsonResponse(500, {
+      error: "Bookings are not set up yet. Please contact FSI Logistics.",
+    });
+  }
+
   const cardQuotes = quotesFor(country, weight);
   if (cardQuotes.length === 0) {
     return jsonResponse(200, { manualQuote: true });
@@ -148,44 +169,51 @@ export const handler: Handler = async (event) => {
   };
 
   try {
-    const quickRes = await terminalFetch(`${TERMINAL_V1_BASE}/shipments/quick`, {
-      method: "POST",
-      headers: authHeaders,
-      body: JSON.stringify({
-        pickup_address: buildPickupContact(customerName, customerPhone),
-        delivery_address: {
-          first_name: firstName,
-          last_name: lastName,
-          email: recipientEmail,
-          phone: toInternationalPhone(recipientPhone, country),
-          line1,
-          line2,
-          city,
-          state,
-          country,
-          zip,
-        },
-        parcel: {
-          description,
-          weight_unit: "kg",
-          items: [
-            {
-              description,
-              name: description,
-              currency: "NGN",
-              value: value || 1,
-              quantity: 1,
-              weight,
-              weight_unit: "kg",
-            },
-          ],
-        },
-      }),
-    });
+    const quickRes = await terminalFetch(
+      `${TERMINAL_V1_BASE}/shipments/quick`,
+      {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          pickup_address: buildPickupContact(customerName, customerPhone),
+          delivery_address: {
+            first_name: firstName,
+            last_name: lastName,
+            email: recipientEmail,
+            phone: toInternationalPhone(recipientPhone, country),
+            line1,
+            line2,
+            city,
+            state,
+            country,
+            zip,
+          },
+          parcel: {
+            description,
+            weight_unit: "kg",
+            items: [
+              {
+                description,
+                name: description,
+                currency: "NGN",
+                value: value || 1,
+                quantity: 1,
+                weight,
+                weight_unit: "kg",
+              },
+            ],
+          },
+        }),
+      }
+    );
 
     if (!quickRes.ok) {
       const body = await quickRes.json().catch(() => ({}));
-      console.error("Terminal shipment creation failed:", quickRes.status, body?.message);
+      console.error(
+        "Terminal shipment creation failed:",
+        quickRes.status,
+        body?.message
+      );
       return jsonResponse(502, {
         error: publicTerminalError(
           quickRes.status,
@@ -201,18 +229,25 @@ export const handler: Handler = async (event) => {
     if (!shipmentId) {
       console.error("Terminal returned no shipment_id");
       return jsonResponse(502, {
-        error: "We couldn't set up that shipment right now. Please try again shortly.",
+        error:
+          "We couldn't set up that shipment right now. Please try again shortly.",
       });
     }
 
     const ratesRes = await terminalFetch(
-      `${TERMINAL_V1_BASE}/rates/shipment?shipment_id=${encodeURIComponent(shipmentId)}`,
+      `${TERMINAL_V1_BASE}/rates/shipment?shipment_id=${encodeURIComponent(
+        shipmentId
+      )}`,
       { headers: authHeaders }
     );
 
     if (!ratesRes.ok) {
       const body = await ratesRes.json().catch(() => ({}));
-      console.error("Terminal rates lookup failed:", ratesRes.status, body?.message);
+      console.error(
+        "Terminal rates lookup failed:",
+        ratesRes.status,
+        body?.message
+      );
       return jsonResponse(502, {
         error: publicTerminalError(
           ratesRes.status,
@@ -225,30 +260,6 @@ export const handler: Handler = async (event) => {
     const ratesData = await ratesRes.json();
     const rates = Array.isArray(ratesData?.data) ? ratesData.data : [];
 
-    // TEMPORARY: set DEBUG_TERMINAL_RATES=true in Netlify to see, in the function
-    // logs only, what Terminal returns for each route. Used to build the card to
-    // Terminal mapping. Remove once the mapping is done.
-    if (process.env.DEBUG_TERMINAL_RATES === "true") {
-      console.log(
-        "TERMINAL_RATES_DEBUG",
-        JSON.stringify({
-          route: `NG->${country}`,
-          weightKg: weight,
-          rates: rates.map((r: Record<string, unknown>) => ({
-            carrier_slug: r.carrier_slug,
-            carrier_name: r.carrier_name,
-            service_code: r.service_code ?? r.service ?? null,
-            amount: r.amount,
-            currency: r.currency,
-            delivery_time: r.delivery_time,
-            pickup_time: r.pickup_time,
-            dropoff_required: r.dropoff_required,
-            rate_id: r.rate_id,
-          })),
-        })
-      );
-    }
-
     // The customer pays Fsi's card price. Terminal's rate is only used to book
     // the courier. Each card names the Terminal carrier it books with (and, where
     // Terminal returns several rates for one carrier, which of them), and that
@@ -258,25 +269,51 @@ export const handler: Handler = async (event) => {
     const problems: string[] = [];
 
     for (const quote of cardQuotes) {
-      const match = pickTerminalRate(rates, quote.terminalSlug, quote.terminalTier);
+      const match = pickTerminalRate(
+        rates,
+        quote.terminalSlug,
+        quote.terminalTier
+      );
       if (!match) {
-        problems.push(`${quote.cardId}: Terminal has no matching "${quote.terminalSlug}" rate`);
+        problems.push(
+          `${quote.cardId}: Terminal has no matching "${quote.terminalSlug}" rate`
+        );
         continue;
       }
 
       const terminalCost = Number(match.amount);
       if (match.currency !== "NGN" || !Number.isFinite(terminalCost)) {
-        problems.push(`${quote.cardId}: Terminal returned ${String(match.currency)} ${String(match.amount)}, which can't be compared`);
+        problems.push(
+          `${quote.cardId}: Terminal returned ${String(
+            match.currency
+          )} ${String(match.amount)}, which can't be compared`
+        );
         continue;
       }
       if (terminalCost > quote.price) {
         problems.push(
-          `${quote.cardId}: Terminal now costs ₦${Math.round(terminalCost).toLocaleString()} but your price is ₦${quote.price.toLocaleString()} (${weight}kg to ${country})`
+          `${quote.cardId}: Terminal now costs ₦${Math.round(
+            terminalCost
+          ).toLocaleString()} but your price is ₦${quote.price.toLocaleString()} (${weight}kg to ${country})`
         );
         continue;
       }
 
       sanitizedRates.push({
+        quoteToken: signQuote(
+          {
+            shipmentId,
+            rateId: String(match.rate_id ?? ""),
+            carrierSlug:
+              typeof match.carrier_slug === "string"
+                ? match.carrier_slug
+                : null,
+            dropoffRequired: match.dropoff_required === true,
+            amount: quote.price,
+            cardId: quote.cardId,
+          },
+          signingSecret
+        ),
         cardId: quote.cardId,
         carrierName: quote.label,
         carrierSlug: match.carrier_slug ?? null,
@@ -291,9 +328,14 @@ export const handler: Handler = async (event) => {
 
     if (problems.length > 0) {
       await sendAlert(
-        problems.map((problem) => problem.split(":")[0]).sort().join(","),
+        problems
+          .map((problem) => problem.split(":")[0])
+          .sort()
+          .join(","),
         "a courier was hidden on the booking page",
-        `${problems.join("\n")}\n\nUpdate the matching price in src/data/rates.ts.`
+        `${problems.join(
+          "\n"
+        )}\n\nUpdate the matching price in src/data/rates.ts.`
       );
     }
 
