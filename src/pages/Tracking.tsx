@@ -356,7 +356,7 @@ export default function Tracking() {
                             ? "border-green/30 bg-green/10 text-green"
                             : current
                             ? "border-magenta/30 bg-magenta/10 text-magenta"
-                            : "border-black/10 bg-black/[0.02] text-ink/30"
+                            : "border-black/10 bg-black/2text-ink/30"
                         }`}
                       >
                         {done ? (
@@ -509,7 +509,7 @@ function CargoResult({
           initial={{ width: 0 }}
           animate={{ width: `${progressPct}%` }}
           transition={{ duration: 1, ease: "easeOut" }}
-          className="h-full rounded-full bg-gradient-to-r from-magenta to-gold"
+          className="h-full rounded-full bg-linear-to-r from-magenta to-gold"
         />
       </div>
 
@@ -525,7 +525,7 @@ function CargoResult({
                     ? "border-green/30 bg-green/10 text-green"
                     : current
                     ? "border-magenta/30 bg-magenta/10 text-magenta"
-                    : "border-black/10 bg-black/[0.02] text-ink/30"
+                    : "border-black/10 bg-black/2 text-ink/30"
                 }`}
               >
                 {done ? (
