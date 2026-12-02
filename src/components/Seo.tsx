@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-const SITE_URL = "https://fsilogistics.com"; // TODO: replace with the real domain once it's live
+const SITE_URL = "https://fsilogistics.org";
 const SITE_NAME = "FSI Logistics";
 
 function upsertMeta(attr: "name" | "property", key: string, content: string) {

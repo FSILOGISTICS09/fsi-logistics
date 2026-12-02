@@ -3,4 +3,4 @@ Allow: /
 Disallow: /international
 Disallow: /booking
 
-Sitemap: https://fsilogistics.com/sitemap.xml
+Sitemap: https://fsilogistics.org/sitemap.xml
