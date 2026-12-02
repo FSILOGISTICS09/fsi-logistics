@@ -3,7 +3,7 @@
 // safety net (the customer never sees it) so an inquiry still reaches FSI
 // by email even if the WhatsApp message is never actually sent from the
 // customer's side. On desktop, this is the primary submission path.
-const FORMSPREE_ENDPOINT = "https://formspree.io/f/mpqvrkpa";
+const FORMSPREE_ENDPOINT = "https://formspree.io/f/mnjegelj";
 
 export interface ContactFormData {
   name: string;

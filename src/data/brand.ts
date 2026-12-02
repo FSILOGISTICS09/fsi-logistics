@@ -40,6 +40,15 @@ export const HUB_ADDRESS = {
   zip: "100271",
 };
 
+// Some couriers (DHL, at the time of writing) only book a shipment whose sender
+// address is verified with a NIN. For those, Fsi is the sender: this is the name
+// on Fsi's verified identity (its CEO). It must match the NIN exactly. The NIN
+// itself is never in the code: it is the SENDER_NIN environment variable.
+export const VERIFIED_SENDER = {
+  first_name: "Oluwaseun",
+  last_name: "Ine",
+};
+
 // The pickup contact Terminal actually needs for a real booking is a
 // deliberate hybrid, per Fsi's explicit decision: the physical address and
 // email stay Fsi's own (since packages are dropped off from Fsi's hub, not

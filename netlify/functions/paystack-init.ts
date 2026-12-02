@@ -15,6 +15,8 @@ import { cleanText, jsonResponse } from "../lib/terminal";
 import { quoteSigningSecret, verifyQuote } from "../lib/quote-token";
 import { paystackFetch, paystackSecretKey } from "../lib/paystack";
 import { modeMismatch } from "../lib/modes";
+import { sendAlert } from "../lib/alerts";
+import { ensureVerifiedSender } from "../lib/sender-verification";
 import { HUB_ADDRESS } from "../../src/data/brand";
 
 function newReference(): string {
@@ -67,6 +69,28 @@ export const handler: Handler = async (event) => {
 
   if (!customerName || !customerPhone || !recipientName) {
     return jsonResponse(400, { error: "Missing booking details" });
+  }
+
+  // Couriers like DHL only book a shipment whose sender is NIN-verified. Fsi is
+  // the sender for those, so do the verification now, before any money is taken.
+  if (quote.requiresSenderVerification) {
+    const sender = await ensureVerifiedSender({
+      event,
+      shipmentId: quote.shipmentId,
+      senderAddressId: quote.senderAddressId,
+      customerPhone,
+    });
+    if (!sender.ok) {
+      console.error(`Sender verification failed for ${quote.shipmentId}: ${sender.reason}`);
+      await sendAlert(
+        "sender-verification",
+        "a courier can't be booked: sender verification failed",
+        `${sender.reason}\n\nCustomers who choose this courier are being told it is unavailable until this is fixed.`
+      );
+      return jsonResponse(503, {
+        error: "This courier can't be booked right now. Please choose another courier or contact FSI Logistics on WhatsApp.",
+      });
+    }
   }
 
   const reference = newReference();

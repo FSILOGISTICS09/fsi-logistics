@@ -169,6 +169,7 @@ export default function Booking() {
 
       setManualQuote(false);
       setRates(data.rates);
+      setSelectedRate(null);
       setStep(3);
     } catch (err) {
       console.error("Get quote failed:", err);

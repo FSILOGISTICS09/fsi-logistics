@@ -3,11 +3,11 @@
 // and only then books the shipment (see lib/booking.ts, which also guards
 // against the same payment being booked twice).
 
-import { connectLambda, getStore } from "@netlify/blobs";
 import type { Handler } from "@netlify/functions";
 import { isTimeoutError, jsonResponse } from "../lib/terminal";
 import { paystackSecretKey, verifyTransaction } from "../lib/paystack";
 import { PaymentRejected, fulfilPaidBooking } from "../lib/booking";
+import { openBookingStore } from "../lib/booking-store";
 
 const REFERENCE = /^FSI-[A-Z0-9]{6,14}-[A-Z0-9]{6,14}$/;
 
@@ -44,9 +44,7 @@ export const handler: Handler = async (event) => {
         status: transaction.status,
       });
     }
-
-    connectLambda(event as unknown as Parameters<typeof connectLambda>[0]);
-    const store = getStore({ name: "bookings", consistency: "strong" });
+    const store = openBookingStore(event);
     const result = await fulfilPaidBooking(reference, transaction, store);
 
     return jsonResponse(200, { ...result, reference });

@@ -15,6 +15,12 @@ export interface QuotePayload {
   // Naira, the price Fsi charges.
   amount: number;
   cardId: string;
+  // True when Terminal says this courier needs the sender's address verified
+  // with a NIN before it can be booked (DHL, at the time of writing).
+  requiresSenderVerification?: boolean;
+  // Terminal's id for the sender (pickup) address on this shipment, which is the
+  // address a NIN gets verified against.
+  senderAddressId?: string;
   // Expiry, in seconds since 1970.
   expires: number;
 }
@@ -57,6 +63,7 @@ export function verifyQuote(token: unknown, secret: string): QuotePayload | null
       Buffer.from(encodedPayload, "base64url").toString("utf8")
     ) as QuotePayload;
     if (
+      (payload.senderAddressId !== undefined && typeof payload.senderAddressId !== "string") ||
       typeof payload.shipmentId !== "string" ||
       typeof payload.rateId !== "string" ||
       typeof payload.amount !== "number" ||
