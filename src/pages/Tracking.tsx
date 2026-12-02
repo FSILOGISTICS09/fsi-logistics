@@ -133,7 +133,8 @@ export default function Tracking() {
         console.error("Cargo tracking lookup failed:", err);
         setState({
           kind: "error",
-          message: "Couldn't reach our tracking service. Please try again shortly.",
+          message:
+            "Couldn't reach our tracking service. Please try again shortly.",
         });
       }
       return;
@@ -331,7 +332,7 @@ export default function Tracking() {
                   initial={{ width: 0 }}
                   animate={{ width: `${progressPct}%` }}
                   transition={{ duration: 1, ease: "easeOut" }}
-                  className="h-full rounded-full bg-gradient-to-r from-magenta to-gold"
+                  className="h-full rounded-full bg-linear-to-r from-magenta to-gold"
                 />
               </div>
 
@@ -465,7 +466,13 @@ export default function Tracking() {
   );
 }
 
-function CargoResult({ code, data }: { code: string; data: CargoTrackingResponse }) {
+function CargoResult({
+  code,
+  data,
+}: {
+  code: string;
+  data: CargoTrackingResponse;
+}) {
   const stageIndex = cargoStageIndex(data.current.status);
   const progressPct =
     stageIndex >= 0 ? (stageIndex / (CARGO_STATUSES.length - 1)) * 100 : 0;
@@ -492,7 +499,9 @@ function CargoResult({ code, data }: { code: string; data: CargoTrackingResponse
         <p className="mt-5 text-sm text-ink/65">{data.current.note}</p>
       )}
       {data.current.updated && (
-        <p className="mt-1 text-xs text-ink/40">Updated {data.current.updated}</p>
+        <p className="mt-1 text-xs text-ink/40">
+          Updated {data.current.updated}
+        </p>
       )}
 
       <div className="mt-8 h-1.5 w-full overflow-hidden rounded-full bg-black/5">
@@ -519,7 +528,11 @@ function CargoResult({ code, data }: { code: string; data: CargoTrackingResponse
                     : "border-black/10 bg-black/[0.02] text-ink/30"
                 }`}
               >
-                {done ? <CheckCircle2 className="h-4 w-4" /> : <Circle className="h-3 w-3" />}
+                {done ? (
+                  <CheckCircle2 className="h-4 w-4" />
+                ) : (
+                  <Circle className="h-3 w-3" />
+                )}
               </div>
               <p
                 className={`flex-1 text-sm font-medium ${
@@ -545,12 +558,17 @@ function CargoResult({ code, data }: { code: string; data: CargoTrackingResponse
           </p>
           <ul className="space-y-3">
             {data.history.map((update, index) => (
-              <li key={index} className="flex items-start justify-between gap-3 text-xs text-ink/60">
+              <li
+                key={index}
+                className="flex items-start justify-between gap-3 text-xs text-ink/60"
+              >
                 <span>
                   {update.status}
                   {update.note ? ` — ${update.note}` : ""}
                 </span>
-                {update.updated && <span className="shrink-0 text-ink/35">{update.updated}</span>}
+                {update.updated && (
+                  <span className="shrink-0 text-ink/35">{update.updated}</span>
+                )}
               </li>
             ))}
           </ul>
@@ -559,7 +577,9 @@ function CargoResult({ code, data }: { code: string; data: CargoTrackingResponse
 
       <div className="mt-9 border-t border-black/10 pt-6">
         <a
-          href={waLink(`Hello FSI Logistics, I'd like an update on my cargo ${code}.`)}
+          href={waLink(
+            `Hello FSI Logistics, I'd like an update on my cargo ${code}.`
+          )}
           target="_blank"
           rel="noreferrer"
           className="inline-block rounded-full bg-green px-5 py-2.5 text-xs font-semibold text-white"
