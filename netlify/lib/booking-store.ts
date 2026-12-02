@@ -24,7 +24,10 @@ const localStore = {
   ) {
     const existing = memory.get(key);
     if (options.onlyIfNew && existing) return { modified: false };
-    if (options.onlyIfMatch && (!existing || existing.etag !== options.onlyIfMatch)) {
+    if (
+      options.onlyIfMatch &&
+      (!existing || existing.etag !== options.onlyIfMatch)
+    ) {
       return { modified: false };
     }
     writeCount += 1;
@@ -44,5 +47,28 @@ export function openBookingStore(event: unknown): Store {
     return localStore as unknown as Store;
   }
   connectLambda(event as Parameters<typeof connectLambda>[0]);
+
+  // Strong consistency needs an "uncached" Blobs URL that Netlify does not pass
+  // to every function. Without it a strong read throws, so fall back to the
+  // default (eventual) reads. That is safe here: the "book once" guarantee comes
+  // from conditional writes (onlyIfNew / onlyIfMatch), which Blobs enforces on
+  // the server whatever the read consistency is.
+  if (!hasUncachedEdgeUrl(event)) {
+    console.warn(
+      "Blobs strong consistency is not available here; using default reads."
+    );
+    return getStore({ name: "bookings" });
+  }
   return getStore({ name: "bookings", consistency: "strong" });
+}
+
+function hasUncachedEdgeUrl(event: unknown): boolean {
+  try {
+    const encoded = (event as { blobs?: string }).blobs;
+    if (!encoded) return false;
+    const context = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+    return Boolean(context?.uncachedEdgeURL);
+  } catch {
+    return false;
+  }
 }
