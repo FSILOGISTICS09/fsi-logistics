@@ -24,10 +24,7 @@ const localStore = {
   ) {
     const existing = memory.get(key);
     if (options.onlyIfNew && existing) return { modified: false };
-    if (
-      options.onlyIfMatch &&
-      (!existing || existing.etag !== options.onlyIfMatch)
-    ) {
+    if (options.onlyIfMatch && (!existing || existing.etag !== options.onlyIfMatch)) {
       return { modified: false };
     }
     writeCount += 1;
@@ -54,9 +51,7 @@ export function openBookingStore(event: unknown): Store {
   // from conditional writes (onlyIfNew / onlyIfMatch), which Blobs enforces on
   // the server whatever the read consistency is.
   if (!hasUncachedEdgeUrl(event)) {
-    console.warn(
-      "Blobs strong consistency is not available here; using default reads."
-    );
+    console.warn("Blobs strong consistency is not available here; using default reads.");
     return getStore({ name: "bookings" });
   }
   return getStore({ name: "bookings", consistency: "strong" });

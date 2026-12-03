@@ -8,7 +8,7 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
-import { COUNTRIES, waLink } from "../data/brand";
+import { COUNTRIES, DROP_OFF_NOTICE, waLink } from "../data/brand";
 import { regionForCountry } from "../data/rates";
 import { phoneProblem } from "../utils/phone";
 import { openPaystackPopup } from "../utils/paystack";
@@ -301,8 +301,8 @@ export default function Booking() {
             Book your shipment
           </h1>
           <p className="mt-5 text-lg text-ink/60">
-            International shipments only — we collect from our Ogba hub and ship
-            with your chosen courier.
+            International shipments only. Drop your package at our Ogba office
+            and we ship it with your chosen courier.
           </p>
         </div>
 
@@ -699,6 +699,11 @@ export default function Booking() {
                 </div>
               </div>
 
+              <p className="mt-5 rounded-xl border border-magenta/25 bg-magenta/5 p-3 text-sm leading-relaxed text-ink/75">
+                <span className="font-semibold text-ink">Please note: </span>
+                {DROP_OFF_NOTICE}
+              </p>
+
               <p className="mt-5 text-xs leading-relaxed text-ink/40">
                 Duties, if applicable, are billed separately by the courier via
                 a text message once your package reaches its destination — not
@@ -747,9 +752,11 @@ export default function Booking() {
               </h2>
               <p className="mt-3 max-w-md text-sm text-ink/60">
                 Thank you. We are finishing your booking and FSI Logistics will
-                contact you on WhatsApp shortly to confirm it. You do not need
-                to pay again.
+                confirm it with you on WhatsApp within 30 minutes to 1 hour.
+                You do not need to pay again, and please do not pay a second
+                time for the same shipment.
               </p>
+              <p className="mt-4 max-w-md text-sm text-ink/60">{DROP_OFF_NOTICE}</p>
               <p className="mt-4 rounded-full bg-black/[0.04] px-5 py-2 font-mono text-sm">
                 {heldReference}
               </p>
@@ -784,6 +791,7 @@ export default function Booking() {
                 FSI Logistics will send your shipment ID to you on WhatsApp
                 shortly. Use it on the tracking page to follow your parcel.
               </p>
+              <p className="mt-3 max-w-md text-sm text-ink/60">{DROP_OFF_NOTICE}</p>
               {booked.trackingNumber && (
                 <p className="mt-4 rounded-full bg-black/[0.04] px-5 py-2 font-mono text-sm">
                   {booked.trackingNumber}

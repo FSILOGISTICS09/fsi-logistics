@@ -312,6 +312,7 @@ export const handler: Handler = async (event) => {
             cardId: quote.cardId,
             requiresSenderVerification: match.requires_sender_verification === true,
             senderAddressId,
+            terminalCost: Number.isFinite(terminalCost) ? Math.round(terminalCost) : undefined,
           },
           signingSecret
         ),

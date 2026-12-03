@@ -27,8 +27,8 @@ const HOW_IT_WORKS = [
   },
   {
     icon: ClipboardList,
-    title: "We collect & process",
-    desc: "Our team picks up your package and handles documentation and customs prep.",
+    title: "You drop off, we process",
+    desc: "Bring your package to our Ogba office. Our team handles documentation and customs prep.",
   },
   {
     icon: Send,

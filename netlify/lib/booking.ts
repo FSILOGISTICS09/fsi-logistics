@@ -33,6 +33,8 @@ interface PaidJob {
   carrierSlug: string | null;
   dropoffRequired: boolean;
   amountNaira: number;
+  // What Terminal charges Fsi for this booking, when known.
+  terminalCost: number | null;
   customerName: string;
   customerPhone: string;
   recipientName: string;
@@ -48,7 +50,7 @@ type BookingRecord =
       carrierName: string | null;
       status: string | null;
     }
-  | { state: "held"; reason: string };
+  | { state: "held"; reason: string; at?: number };
 
 export type FulfilResult =
   | {
@@ -100,6 +102,7 @@ function readPaidJob(transaction: PaystackTransaction): PaidJob {
     carrierSlug,
     dropoffRequired: meta.dropoff_required === true,
     amountNaira,
+    terminalCost: Number.isFinite(Number(meta.terminal_cost)) && Number(meta.terminal_cost) > 0 ? Number(meta.terminal_cost) : null,
     customerName: cleanText(meta.customer_name) ?? "Not provided",
     customerPhone: cleanText(meta.customer_phone, 30) ?? "Not provided",
     recipientName: cleanText(meta.recipient_name, 100) ?? "Not provided",
@@ -113,6 +116,7 @@ type PickupOutcome =
       trackingNumber: string | null;
       carrierName: string | null;
       status: string | null;
+      reason?: undefined;
     }
   | { ok: false; reason: string };
 
@@ -264,20 +268,28 @@ export async function fulfilPaidBooking(
   const outcome = await arrangeTerminalPickup(job);
 
   if (!outcome.ok) {
-    await store.setJSON(reference, { state: "held", reason: outcome.reason } satisfies BookingRecord);
+    await store.setJSON(reference, { state: "held", reason: outcome.reason, at: Date.now() } satisfies BookingRecord);
     console.error(`Paid booking held for ${reference}: ${outcome.reason}`);
     await sendAlert(
       `held-${reference}`,
-      "PAID BUT NOT BOOKED: action needed",
+      "PAID BUT NOT BOOKED: action needed within 30 to 60 minutes",
       [
-        `A customer has paid ₦${job.amountNaira.toLocaleString("en-NG")} but the shipment could not be booked.`,
+        `A customer has paid ₦${job.amountNaira.toLocaleString("en-NG")} but the shipment is not booked yet.`,
         `Paystack reference: ${reference}`,
         `Customer: ${job.customerName}, ${job.customerPhone}`,
         `Recipient: ${job.recipientName}, ${job.recipientLocation}`,
         `Terminal shipment: ${job.shipmentId}`,
+        job.terminalCost
+          ? `Terminal will charge about ₦${job.terminalCost.toLocaleString("en-NG")} from the wallet for this shipment.`
+          : "Terminal's charge for this shipment is not known: check it in the Terminal dashboard.",
         `Reason: ${outcome.reason}`,
         "",
-        "Contact the customer on WhatsApp, then rebook the shipment or refund the payment in the Paystack dashboard.",
+        "If the reason is an empty or low wallet: top up the Terminal wallet, then complete the booking here:",
+        retryPageUrl(reference),
+        "(You will be asked for the admin key.)",
+        "",
+        "If the reason is anything else, or the booking cannot be completed: contact the customer on WhatsApp and refund the payment in the Paystack dashboard.",
+        "Do this soon: Terminal's price and the shipment draft may not stay valid for long.",
       ].join("\n")
     );
     return { status: "held" };
@@ -300,4 +312,107 @@ export async function fulfilPaidBooking(
     carrierName: outcome.carrierName,
     shipmentStatus: outcome.status,
   };
+}
+
+
+/** Where Fsi completes a held booking. */
+export function retryPageUrl(reference: string): string {
+  const base = (process.env.URL || "https://fsilogistics.org").replace(/\/$/, "");
+  return `${base}/.netlify/functions/retry-booking?reference=${encodeURIComponent(reference)}`;
+}
+
+export interface HeldBooking {
+  reference: string;
+  reason: string;
+  since: number | null;
+}
+
+/** Every payment currently held, oldest first. */
+export async function listHeldBookings(store: Store): Promise<HeldBooking[]> {
+  const { blobs } = await store.list({ prefix: "FSI-" });
+  const held: HeldBooking[] = [];
+  for (const blob of blobs) {
+    const record = (await store.get(blob.key, { type: "json" }).catch(() => null)) as BookingRecord | null;
+    if (record?.state === "held") {
+      held.push({ reference: blob.key, reason: record.reason, since: record.at ?? null });
+    }
+  }
+  return held.sort((a, b) => (a.since ?? 0) - (b.since ?? 0));
+}
+
+export type RetryResult =
+  | { status: "booked"; trackingNumber: string | null; carrierName: string | null; alreadyBooked: boolean }
+  | { status: "failed"; reason: string }
+  | { status: "busy" }
+  | { status: "not-held"; detail: string };
+
+/**
+ * Completes a booking that was held, after Fsi has topped up the Terminal
+ * wallet. Safe to run twice: it takes the same one-at-a-time claim as a normal
+ * booking, and it asks Terminal whether the shipment is already booked first,
+ * so a timeout that secretly succeeded can never be booked a second time.
+ */
+export async function retryHeldBooking(
+  reference: string,
+  transaction: PaystackTransaction,
+  store: Store
+): Promise<RetryResult> {
+  const job = readPaidJob(transaction);
+
+  const existing = await store.getWithMetadata(reference, { type: "json" });
+  const record = existing?.data as BookingRecord | undefined;
+  if (!existing || !record) return { status: "not-held", detail: "No booking record exists for this payment." };
+  if (record.state === "booked") {
+    return { status: "booked", trackingNumber: record.trackingNumber, carrierName: record.carrierName, alreadyBooked: true };
+  }
+  if (record.state === "processing") return { status: "busy" };
+
+  const claim = await store.setJSON(
+    reference,
+    { state: "processing", at: Date.now() } satisfies BookingRecord,
+    { onlyIfMatch: existing.etag }
+  );
+  if (!claim.modified) return { status: "busy" };
+
+  const terminalKey = process.env.TERMINAL_SECRET_KEY;
+  if (terminalKey) {
+    try {
+      const res = await terminalFetch(
+        `${TERMINAL_V1_BASE}/shipments/${encodeURIComponent(job.shipmentId)}`,
+        { headers: { Authorization: `Bearer ${terminalKey}` } }
+      );
+      const body = await res.json().catch(() => ({}));
+      const status = typeof body?.data?.status === "string" ? body.data.status.toLowerCase() : "";
+      if (res.ok && status && status !== "draft") {
+        const shipment = body.data;
+        const booked = {
+          state: "booked",
+          shipmentId: job.shipmentId,
+          trackingNumber: shipment?.extras?.tracking_number || null,
+          carrierName: shipment?.metadata?.selected_rate?.carrier_name || null,
+          status: shipment.status ?? null,
+        } as const;
+        await store.setJSON(reference, booked satisfies BookingRecord);
+        return { status: "booked", trackingNumber: booked.trackingNumber, carrierName: booked.carrierName, alreadyBooked: true };
+      }
+    } catch {
+      // Could not check: fall through. A timeout on the real booking below is reported as ambiguous.
+    }
+  }
+
+  const outcome = await arrangeTerminalPickup(job);
+  if (!outcome.ok) {
+    await store.setJSON(reference, { state: "held", reason: outcome.reason, at: Date.now() } satisfies BookingRecord);
+    return { status: "failed", reason: outcome.reason };
+  }
+
+  await store.setJSON(reference, {
+    state: "booked",
+    shipmentId: job.shipmentId,
+    trackingNumber: outcome.trackingNumber,
+    carrierName: outcome.carrierName,
+    status: outcome.status,
+  } satisfies BookingRecord);
+  await notifyFsiOfBooking(job, reference, outcome);
+  return { status: "booked", trackingNumber: outcome.trackingNumber, carrierName: outcome.carrierName, alreadyBooked: false };
 }

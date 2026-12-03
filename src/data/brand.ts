@@ -159,14 +159,18 @@ export const INTERNATIONAL_DESTINATIONS = [
   "Rest of World",
 ];
 
+// Shown wherever a customer books: Fsi does not collect parcels.
+export const DROP_OFF_NOTICE =
+  "FSI Logistics does not send dispatch riders to collect shipments. After booking, arrange your own rider to deliver the package to our office at Shop A114, Ogba Shopping Mall, beside Sunday Market, Ogba, Lagos.";
+
 export const PROCESS_STEPS = [
   {
     title: "Book Shipment",
     desc: "Tell us what you're sending and where it's going.",
   },
   {
-    title: "Package Pickup",
-    desc: "We collect from your location, on schedule.",
+    title: "Drop Off Your Package",
+    desc: "Bring it to our Ogba office. We don't send riders, so arrange your own.",
   },
   { title: "Transit", desc: "Your shipment moves by road, air or sea." },
   { title: "Tracking", desc: "Follow every checkpoint in real time." },

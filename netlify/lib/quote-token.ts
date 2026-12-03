@@ -21,6 +21,8 @@ export interface QuotePayload {
   // Terminal's id for the sender (pickup) address on this shipment, which is the
   // address a NIN gets verified against.
   senderAddressId?: string;
+  // What Terminal charges Fsi for this courier, in naira (for Fsi's alert email).
+  terminalCost?: number;
   // Expiry, in seconds since 1970.
   expires: number;
 }
@@ -64,6 +66,7 @@ export function verifyQuote(token: unknown, secret: string): QuotePayload | null
     ) as QuotePayload;
     if (
       (payload.senderAddressId !== undefined && typeof payload.senderAddressId !== "string") ||
+      (payload.terminalCost !== undefined && typeof payload.terminalCost !== "number") ||
       typeof payload.shipmentId !== "string" ||
       typeof payload.rateId !== "string" ||
       typeof payload.amount !== "number" ||

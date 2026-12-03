@@ -33,21 +33,14 @@ export const handler: Handler = async (event) => {
   const secretKey = paystackSecretKey();
   const signingSecret = quoteSigningSecret();
   if (!secretKey || !signingSecret) {
-    console.error(
-      "Payments are not configured: check PAYSTACK_SECRET_KEY and QUOTE_SIGNING_SECRET"
-    );
-    return jsonResponse(500, {
-      error: "Payments are not set up yet. Please contact FSI Logistics.",
-    });
+    console.error("Payments are not configured: check PAYSTACK_SECRET_KEY and QUOTE_SIGNING_SECRET");
+    return jsonResponse(500, { error: "Payments are not set up yet. Please contact FSI Logistics." });
   }
 
   const mismatch = modeMismatch(secretKey);
   if (mismatch) {
     console.error(`Refusing to start a payment: ${mismatch}`);
-    return jsonResponse(503, {
-      error:
-        "Payments are temporarily unavailable. Please contact FSI Logistics.",
-    });
+    return jsonResponse(503, { error: "Payments are temporarily unavailable. Please contact FSI Logistics." });
   }
 
   let payload: Record<string, unknown>;
@@ -60,8 +53,7 @@ export const handler: Handler = async (event) => {
   const quote = verifyQuote(payload.quoteToken, signingSecret);
   if (!quote) {
     return jsonResponse(400, {
-      error:
-        "Your price has expired. Please go back and choose your courier again.",
+      error: "Your price has expired. Please go back and choose your courier again.",
     });
   }
 
@@ -69,9 +61,8 @@ export const handler: Handler = async (event) => {
   const recipient = (payload.recipient ?? {}) as Record<string, unknown>;
   const customerName = cleanText(customer.name);
   const customerPhone = cleanText(customer.phone, 30);
-  const recipientName = `${cleanText(recipient.firstName) ?? ""} ${
-    cleanText(recipient.lastName) ?? ""
-  }`.trim();
+  const recipientName =
+    `${cleanText(recipient.firstName) ?? ""} ${cleanText(recipient.lastName) ?? ""}`.trim();
   const recipientLocation = `${cleanText(recipient.city) ?? ""}, ${
     cleanText(recipient.country, 60) ?? ""
   }`;
@@ -90,17 +81,14 @@ export const handler: Handler = async (event) => {
       customerPhone,
     });
     if (!sender.ok) {
-      console.error(
-        `Sender verification failed for ${quote.shipmentId}: ${sender.reason}`
-      );
+      console.error(`Sender verification failed for ${quote.shipmentId}: ${sender.reason}`);
       await sendAlert(
         "sender-verification",
         "a courier can't be booked: sender verification failed",
         `${sender.reason}\n\nCustomers who choose this courier are being told it is unavailable until this is fixed.`
       );
       return jsonResponse(503, {
-        error:
-          "This courier can't be booked right now. Please choose another courier or contact FSI Logistics on WhatsApp.",
+        error: "This courier can't be booked right now. Please choose another courier or contact FSI Logistics on WhatsApp.",
       });
     }
   }
@@ -121,6 +109,7 @@ export const handler: Handler = async (event) => {
           carrier_slug: quote.carrierSlug,
           dropoff_required: quote.dropoffRequired,
           quote_amount: quote.amount,
+          terminal_cost: quote.terminalCost ?? null,
           card_id: quote.cardId,
           customer_name: customerName,
           customer_phone: customerPhone,
@@ -128,21 +117,9 @@ export const handler: Handler = async (event) => {
           recipient_location: recipientLocation,
           // Shown on the transaction in the Paystack dashboard.
           custom_fields: [
-            {
-              display_name: "Customer",
-              variable_name: "customer",
-              value: `${customerName}, ${customerPhone}`,
-            },
-            {
-              display_name: "Recipient",
-              variable_name: "recipient",
-              value: `${recipientName}, ${recipientLocation}`,
-            },
-            {
-              display_name: "Shipment",
-              variable_name: "shipment",
-              value: quote.shipmentId,
-            },
+            { display_name: "Customer", variable_name: "customer", value: `${customerName}, ${customerPhone}` },
+            { display_name: "Recipient", variable_name: "recipient", value: `${recipientName}, ${recipientLocation}` },
+            { display_name: "Shipment", variable_name: "shipment", value: quote.shipmentId },
           ],
         },
       }),
@@ -150,20 +127,13 @@ export const handler: Handler = async (event) => {
 
     const body = await response.json().catch(() => ({}));
     if (!response.ok || !body?.data?.access_code) {
-      console.error(
-        `Paystack initialize failed (${response.status}):`,
-        body?.message
-      );
-      return jsonResponse(502, {
-        error: "We couldn't start the payment. Please try again shortly.",
-      });
+      console.error(`Paystack initialize failed (${response.status}):`, body?.message);
+      return jsonResponse(502, { error: "We couldn't start the payment. Please try again shortly." });
     }
 
     return jsonResponse(200, { accessCode: body.data.access_code, reference });
   } catch (err) {
     console.error("Paystack initialize error:", err);
-    return jsonResponse(502, {
-      error: "We couldn't reach the payment service. Please try again shortly.",
-    });
+    return jsonResponse(502, { error: "We couldn't reach the payment service. Please try again shortly." });
   }
 };

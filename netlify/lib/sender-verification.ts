@@ -18,7 +18,7 @@ import { TERMINAL_V1_BASE, isTimeoutError, terminalFetch } from "./terminal";
 
 const ADDRESS_ID = /^AD-[A-Za-z0-9]{4,40}$/;
 
-export type SenderResult = { ok: true } | { ok: false; reason: string };
+export type SenderResult = { ok: true; reason?: undefined } | { ok: false; reason: string };
 
 export async function ensureVerifiedSender(options: {
   event: unknown;
@@ -41,6 +41,12 @@ export async function ensureVerifiedSender(options: {
     Authorization: `Bearer ${terminalKey}`,
     "Content-Type": "application/json",
   };
+
+  // Every attempt costs Fsi NGN 390, so cap how many can be started a day.
+  // The cap protects the wallet float from a bot hammering the pay button.
+  if (!(await reserveNinCheck(store))) {
+    return { ok: false, reason: "The daily limit for sender checks was reached (each one costs money). Raise NIN_DAILY_LIMIT if this is real traffic." };
+  }
 
   try {
     // Which address is the sender on this shipment?
@@ -104,4 +110,28 @@ export async function ensureVerifiedSender(options: {
         : `Terminal could not be reached while verifying the sender: ${err instanceof Error ? err.message : "unknown error"}`,
     };
   }
+}
+
+
+const NIN_DAILY_LIMIT_DEFAULT = 40;
+
+/** Counts one NIN check against today's limit. False when the limit is used up. */
+async function reserveNinCheck(store: ReturnType<typeof openBookingStore>): Promise<boolean> {
+  const limit = Number(process.env.NIN_DAILY_LIMIT) > 0 ? Number(process.env.NIN_DAILY_LIMIT) : NIN_DAILY_LIMIT_DEFAULT;
+  const key = `nin-checks-${new Date().toISOString().slice(0, 10)}`;
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const current = await store.getWithMetadata(key, { type: "json" });
+    const used = Number((current?.data as { count?: number } | undefined)?.count ?? 0);
+    if (used >= limit) return false;
+
+    const written = await store.setJSON(
+      key,
+      { count: used + 1 },
+      current ? { onlyIfMatch: current.etag } : { onlyIfNew: true }
+    );
+    if (written.modified) return true;
+  }
+  // Could not settle the count after several tries (heavy traffic): allow it.
+  return true;
 }
