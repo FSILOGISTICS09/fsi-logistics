@@ -12,7 +12,7 @@ export interface QuotePayload {
   rateId: string;
   carrierSlug: string | null;
   dropoffRequired: boolean;
-  // Naira, the price Fsi charges.
+  // Naira, the price Fsi charges
   amount: number;
   cardId: string;
   // True when Terminal says this courier needs the sender's address verified
@@ -28,7 +28,9 @@ export interface QuotePayload {
 }
 
 function sign(encodedPayload: string, secret: string) {
-  return createHmac("sha256", secret).update(encodedPayload).digest("base64url");
+  return createHmac("sha256", secret)
+    .update(encodedPayload)
+    .digest("base64url");
 }
 
 export function quoteSigningSecret(): string | null {
@@ -44,19 +46,27 @@ export function signQuote(
     ...fields,
     expires: Math.floor(Date.now() / 1000) + QUOTE_LIFETIME_SECONDS,
   };
-  const encodedPayload = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const encodedPayload = Buffer.from(JSON.stringify(payload)).toString(
+    "base64url"
+  );
   return `${encodedPayload}.${sign(encodedPayload, secret)}`;
 }
 
 /** The quote's contents, or null if it is forged, malformed or expired. */
-export function verifyQuote(token: unknown, secret: string): QuotePayload | null {
+export function verifyQuote(
+  token: unknown,
+  secret: string
+): QuotePayload | null {
   if (typeof token !== "string" || token.length > 2000) return null;
   const [encodedPayload, signature, ...rest] = token.split(".");
   if (!encodedPayload || !signature || rest.length > 0) return null;
 
   const expected = Buffer.from(sign(encodedPayload, secret));
   const received = Buffer.from(signature);
-  if (expected.length !== received.length || !timingSafeEqual(expected, received)) {
+  if (
+    expected.length !== received.length ||
+    !timingSafeEqual(expected, received)
+  ) {
     return null;
   }
 
@@ -65,8 +75,10 @@ export function verifyQuote(token: unknown, secret: string): QuotePayload | null
       Buffer.from(encodedPayload, "base64url").toString("utf8")
     ) as QuotePayload;
     if (
-      (payload.senderAddressId !== undefined && typeof payload.senderAddressId !== "string") ||
-      (payload.terminalCost !== undefined && typeof payload.terminalCost !== "number") ||
+      (payload.senderAddressId !== undefined &&
+        typeof payload.senderAddressId !== "string") ||
+      (payload.terminalCost !== undefined &&
+        typeof payload.terminalCost !== "number") ||
       typeof payload.shipmentId !== "string" ||
       typeof payload.rateId !== "string" ||
       typeof payload.amount !== "number" ||
