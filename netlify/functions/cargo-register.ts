@@ -1,50 +1,32 @@
-// Registers a cargo shipment. Cargo is not booked through Terminal: this
-// validates the details, recomputes the estimate on the server, creates a
-// tracking code and emails everything to Fsi (through a Formspree form), who
-// confirm the weight, take payment, and add the code to the tracking Sheet.
+// Starts a cargo payment. The customer's details are checked and the price is
+// worked out again here on the server, a tracking code is made, and a Paystack
+// payment is started for that exact amount. Nothing is told to Fsi yet: that
+// happens once the payment is confirmed (cargo-confirm, or Paystack's webhook).
 //
-// Needs CARGO_NOTIFICATION_URL (a Formspree form that emails Fsi). Without it
-// no code is issued, because a code Fsi never heard about would be useless.
+// Cargo is not booked through Terminal, so unlike courier bookings this does
+// not care whether Terminal is on its sandbox or live.
 
-import { randomInt } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { Handler } from "@netlify/functions";
-import { cleanText, EMAIL_PATTERN, jsonResponse } from "../lib/terminal";
-import { findCargoService, quoteCargo } from "../../src/data/cargo";
+import { jsonResponse } from "../lib/terminal";
+import { paystackFetch, paystackSecretKey } from "../lib/paystack";
+import { generateTrackingCode, readCargoOrder } from "../lib/cargo";
 
-const MAX_WEIGHT_KG = 2000;
-// No 0, 1, I or O: they look alike when a code is read out or typed.
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-function generateTrackingCode(): string {
-  let suffix = "";
-  for (let index = 0; index < 6; index += 1) {
-    suffix += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
-  }
-  return `FSI-CG-${suffix}`;
-}
-
-interface Person {
-  name: string;
-  address: string;
-  phone: string;
-  email: string;
-}
-
-function readPerson(raw: unknown): Person | null {
-  const source = (raw ?? {}) as Record<string, unknown>;
-  const name = cleanText(source.name, 100);
-  const address = cleanText(source.address, 300);
-  const phone = cleanText(source.phone, 30);
-  const email = cleanText(source.email, 120);
-  if (!name || !address || !phone || !email || !EMAIL_PATTERN.test(email)) {
-    return null;
-  }
-  return { name, address, phone, email };
+function newCargoReference(): string {
+  return `CGO-${Date.now().toString(36).toUpperCase()}-${randomBytes(5).toString("hex").toUpperCase()}`;
 }
 
 export const handler: Handler = async (event) => {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Method not allowed" });
+  }
+
+  const secretKey = paystackSecretKey();
+  if (!secretKey) {
+    console.error("Cargo payment unavailable: PAYSTACK_SECRET_KEY is missing or invalid");
+    return jsonResponse(503, {
+      error: "Cargo payment is unavailable right now. Please contact FSI Logistics on WhatsApp.",
+    });
   }
 
   let payload: Record<string, unknown>;
@@ -54,100 +36,50 @@ export const handler: Handler = async (event) => {
     return jsonResponse(400, { error: "Invalid request body" });
   }
 
-  const service = findCargoService(String(payload.serviceId ?? ""));
-  const weightKg = Number(payload.weightKg);
-  const exclusive = payload.exclusive === true;
-  const sender = readPerson(payload.sender);
-  const receiver = readPerson(payload.receiver);
-  const cargo = (payload.cargo ?? {}) as Record<string, unknown>;
-  const description = cleanText(cargo.description, 300);
-  const packages = Number(cargo.packages);
+  const read = readCargoOrder(payload);
+  if (!read.ok) return jsonResponse(400, { error: read.error });
+  const { order, quote, service } = read;
 
-  if (!service || !Number.isFinite(weightKg) || weightKg <= 0 || weightKg > MAX_WEIGHT_KG) {
-    return jsonResponse(400, { error: "Please choose a service and enter a valid weight" });
-  }
-  if (!sender || !receiver) {
-    return jsonResponse(400, {
-      error: "Please fill in every sender and receiver detail, with valid emails",
-    });
-  }
-  if (!description || !Number.isInteger(packages) || packages < 1 || packages > 500) {
-    return jsonResponse(400, { error: "Please describe the cargo and enter the number of packages" });
-  }
-  if (exclusive && service.exclusiveRatePerKg === null) {
-    return jsonResponse(400, { error: "Exclusive items are only accepted on the UK service" });
-  }
-
-  if (service.fishBookedSeparately) {
-    if (payload.confirmsNoFish !== true) {
-      return jsonResponse(400, {
-        error: "Fish and fish products can't travel with other items on this service. Please message us on WhatsApp to book them separately.",
-      });
-    }
-  }
-
-  const quote = quoteCargo(service, weightKg, exclusive);
-  if (!quote) {
-    return jsonResponse(400, { error: "Please enter a valid weight" });
-  }
-
-  const endpoint = process.env.CARGO_NOTIFICATION_URL;
-  if (!endpoint) {
-    console.error("CARGO_NOTIFICATION_URL is not set: cargo registration is unavailable");
-    return jsonResponse(503, {
-      error: "Cargo registration is unavailable right now. Please contact FSI Logistics on WhatsApp.",
-    });
-  }
-
+  const reference = newCargoReference();
   const trackingCode = generateTrackingCode();
-  const destination = `${service.countryLabel} (${
-    service.mode === "doorstep"
-      ? "doorstep"
-      : `pickup from ${service.pickupPoint}`
-  })`;
 
   try {
-    const response = await fetch(endpoint, {
+    const response = await paystackFetch("/transaction/initialize", secretKey, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      signal: AbortSignal.timeout(6000),
       body: JSON.stringify({
-        _subject: `New cargo registration ${trackingCode}`,
-        tracking_code: trackingCode,
-        service: destination,
-        exclusive_items: exclusive ? "Yes" : "No",
-        weight_declared_kg: weightKg,
-        weight_billed_kg: quote.billedWeightKg,
-        rate_per_kg: quote.ratePerKg,
-        promo_applied: quote.promoApplied ? "Yes" : "No",
-        handling_fee: quote.handlingFee,
-        estimated_total: `₦${quote.total.toLocaleString("en-NG")}`,
-        cargo_description: description,
-        packages,
-        sender_name: sender.name,
-        sender_address: sender.address,
-        sender_phone: sender.phone,
-        sender_email: sender.email,
-        receiver_name: receiver.name,
-        receiver_address: receiver.address,
-        receiver_phone: receiver.phone,
-        receiver_email: receiver.email,
-        next_step: `Add ${trackingCode} to the tracking Sheet with status "Registered", confirm the weight with the customer and send payment details.`,
+        // The sender's own email, so Paystack sends the receipt to the customer.
+        email: order.sender.email,
+        amount: quote.total * 100,
+        currency: "NGN",
+        reference,
+        metadata: {
+          kind: "cargo",
+          tracking_code: trackingCode,
+          quote_total: quote.total,
+          weight_billed_kg: quote.billedWeightKg,
+          order,
+          custom_fields: [
+            { display_name: "Cargo", variable_name: "cargo", value: `${trackingCode}, ${service.countryLabel}` },
+            { display_name: "Sender", variable_name: "sender", value: `${order.sender.name}, ${order.sender.phone}` },
+          ],
+        },
       }),
     });
 
-    if (!response.ok) {
-      console.error(`Cargo notification rejected (${response.status}) for ${trackingCode}`);
-      return jsonResponse(502, {
-        error: "We couldn't record your cargo just now. Please try again, or contact FSI Logistics on WhatsApp.",
-      });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body?.data?.access_code) {
+      console.error(`Paystack initialize failed for cargo (${response.status}):`, body?.message);
+      return jsonResponse(502, { error: "We couldn't start the payment. Please try again shortly." });
     }
-  } catch (err) {
-    console.error("Cargo notification failed:", err);
-    return jsonResponse(502, {
-      error: "We couldn't record your cargo just now. Please try again, or contact FSI Logistics on WhatsApp.",
-    });
-  }
 
-  return jsonResponse(200, { trackingCode, quote });
+    return jsonResponse(200, {
+      accessCode: body.data.access_code,
+      reference,
+      trackingCode,
+      quote,
+    });
+  } catch (err) {
+    console.error("Cargo payment start failed:", err);
+    return jsonResponse(502, { error: "We couldn't start the payment. Please try again shortly." });
+  }
 };

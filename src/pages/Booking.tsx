@@ -15,6 +15,7 @@ import { openPaystackPopup } from "../utils/paystack";
 import Seo from "../components/Seo";
 import WeightInput from "../components/WeightInput";
 import ShipmentNoticeModal from "../components/ShipmentNoticeModal";
+import WeightPenaltyNotice from "../components/WeightPenaltyNotice";
 
 function formatNaira(n: number) {
   return `₦${Math.round(n).toLocaleString()}`;
@@ -68,6 +69,7 @@ export default function Booking() {
   const [manualQuote, setManualQuote] = useState(false);
   // The notice shows on every visit to this page, before anything can be booked.
   const [noticeAccepted, setNoticeAccepted] = useState(false);
+  const [weightPenaltyAgreed, setWeightPenaltyAgreed] = useState(false);
   const [selectedRate, setSelectedRate] = useState<Rate | null>(null);
 
   // Step 5 — confirm
@@ -233,7 +235,7 @@ export default function Booking() {
   }
 
   async function handlePay() {
-    if (!selectedRate) return;
+    if (!selectedRate || !weightPenaltyAgreed) return;
     setConfirming(true);
     setConfirmError(null);
 
@@ -707,10 +709,15 @@ export default function Booking() {
               <p className="mt-5 text-xs leading-relaxed text-ink/40">
                 Duties, if applicable, are billed separately by the courier via
                 a text message once your package reaches its destination — not
-                included above. Your weight is treated as an estimate; if it's
-                incorrect when your package reaches us, we'll refund you and ask
-                you to rebook with the correct weight.
+                included above.
               </p>
+
+              <WeightPenaltyNotice
+                amount={total}
+                subject="package"
+                agreed={weightPenaltyAgreed}
+                onChange={setWeightPenaltyAgreed}
+              />
 
               {confirmError && (
                 <p className="mt-4 flex items-center gap-2 text-sm text-magenta">
@@ -727,7 +734,7 @@ export default function Booking() {
                 </button>
                 <button
                   onClick={handlePay}
-                  disabled={confirming}
+                  disabled={confirming || !weightPenaltyAgreed}
                   className="flex items-center justify-center gap-2 rounded-full bg-magenta px-7 py-3.5 text-sm font-semibold text-white transition-transform hover:scale-[1.02] disabled:opacity-60"
                 >
                   {confirming ? (
@@ -757,9 +764,6 @@ export default function Booking() {
                 time for the same shipment.
               </p>
               <p className="mt-4 max-w-md text-sm text-ink/60">{DROP_OFF_NOTICE}</p>
-              <p className="mt-4 rounded-full bg-black/[0.04] px-5 py-2 font-mono text-sm">
-                {heldReference}
-              </p>
               <a
                 href={waLink(
                   `Hello FSI Logistics, I paid for a shipment. My payment reference is ${heldReference}.`
@@ -792,11 +796,6 @@ export default function Booking() {
                 shortly. Use it on the tracking page to follow your parcel.
               </p>
               <p className="mt-3 max-w-md text-sm text-ink/60">{DROP_OFF_NOTICE}</p>
-              {booked.trackingNumber && (
-                <p className="mt-4 rounded-full bg-black/[0.04] px-5 py-2 font-mono text-sm">
-                  {booked.trackingNumber}
-                </p>
-              )}
               <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                 <a
                   href="/tracking"

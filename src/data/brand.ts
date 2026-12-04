@@ -159,6 +159,14 @@ export const INTERNATIONAL_DESTINATIONS = [
   "Rest of World",
 ];
 
+// A wrong weight means the booking is cancelled and refunded less this share
+// of what was paid. The refund itself is done by hand in the Paystack dashboard.
+export const WRONG_WEIGHT_PENALTY_PERCENT = 1.5;
+
+export function wrongWeightPenalty(amountNaira: number): number {
+  return Math.round((amountNaira * WRONG_WEIGHT_PENALTY_PERCENT) / 100);
+}
+
 // Shown wherever a customer books: Fsi does not collect parcels.
 export const DROP_OFF_NOTICE =
   "FSI Logistics does not send dispatch riders to collect shipments. After booking, arrange your own rider to deliver the package to our office at Shop A114, Ogba Shopping Mall, beside Sunday Market, Ogba, Lagos.";

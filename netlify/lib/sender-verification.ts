@@ -14,7 +14,6 @@
 import { HUB_ADDRESS, VERIFIED_SENDER } from "../../src/data/brand";
 import { toInternationalPhone } from "../../src/utils/phone";
 import { openBookingStore } from "./booking-store";
-import { hubEmail } from "./hub";
 import { TERMINAL_V1_BASE, isTimeoutError, terminalFetch } from "./terminal";
 
 const ADDRESS_ID = /^AD-[A-Za-z0-9]{4,40}$/;
@@ -73,7 +72,6 @@ export async function ensureVerifiedSender(options: {
         headers: authHeaders,
         body: JSON.stringify({
           ...HUB_ADDRESS,
-          email: hubEmail(),
           first_name: VERIFIED_SENDER.first_name,
           last_name: VERIFIED_SENDER.last_name,
           name: `${VERIFIED_SENDER.first_name} ${VERIFIED_SENDER.last_name}`,

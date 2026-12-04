@@ -16,6 +16,7 @@ import { jsonResponse } from "../lib/terminal";
 import { paystackSecretKey, verifyTransaction } from "../lib/paystack";
 import { PaymentRejected, fulfilPaidBooking } from "../lib/booking";
 import { openBookingStore } from "../lib/booking-store";
+import { fulfilPaidCargo } from "../lib/cargo";
 
 const TIMESTAMP_TOLERANCE_SECONDS = 300;
 
@@ -100,7 +101,11 @@ export const handler: Handler = async (event) => {
     const transaction = await verifyTransaction(reference, secretKey);
     if (!transaction) return jsonResponse(200, { received: true });
     const store = openBookingStore(event);
-    const result = await fulfilPaidBooking(reference, transaction, store);
+    // Cargo payments are marked in their metadata; everything else is a courier booking.
+    const result =
+      transaction.metadata?.kind === "cargo"
+        ? await fulfilPaidCargo(reference, transaction, store)
+        : await fulfilPaidBooking(reference, transaction, store);
     console.log(`Webhook handled ${reference}: ${result.status}`);
     return jsonResponse(200, { received: true });
   } catch (err) {

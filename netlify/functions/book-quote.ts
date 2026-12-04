@@ -10,7 +10,6 @@
 
 import type { Handler } from "@netlify/functions";
 import { buildPickupContact } from "../../src/data/brand";
-import { hubEmail } from "../lib/hub";
 import { phoneProblem, toInternationalPhone } from "../../src/utils/phone";
 import { quotesFor, regionForCountry } from "../../src/data/rates";
 import { sendAlert } from "../lib/alerts";
@@ -168,7 +167,7 @@ export const handler: Handler = async (event) => {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
-        pickup_address: { ...buildPickupContact(customerName, customerPhone), email: hubEmail() },
+        pickup_address: buildPickupContact(customerName, customerPhone),
         delivery_address: {
           first_name: firstName,
           last_name: lastName,

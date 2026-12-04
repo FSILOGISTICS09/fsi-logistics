@@ -17,7 +17,7 @@ import { paystackFetch, paystackSecretKey } from "../lib/paystack";
 import { modeMismatch } from "../lib/modes";
 import { sendAlert } from "../lib/alerts";
 import { ensureVerifiedSender } from "../lib/sender-verification";
-import { hubEmail } from "../lib/hub";
+import { HUB_ADDRESS } from "../../src/data/brand";
 
 function newReference(): string {
   const time = Date.now().toString(36).toUpperCase();
@@ -99,7 +99,7 @@ export const handler: Handler = async (event) => {
     const response = await paystackFetch("/transaction/initialize", secretKey, {
       method: "POST",
       body: JSON.stringify({
-        email: hubEmail(),
+        email: HUB_ADDRESS.email,
         amount: quote.amount * 100,
         currency: "NGN",
         reference,

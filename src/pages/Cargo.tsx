@@ -14,6 +14,8 @@ import {
   type CargoService,
 } from "../data/cargo";
 import Seo from "../components/Seo";
+import WeightPenaltyNotice from "../components/WeightPenaltyNotice";
+import { openPaystackPopup } from "../utils/paystack";
 import WeightInput from "../components/WeightInput";
 
 function formatNaira(amount: number) {
@@ -57,6 +59,7 @@ export default function Cargo() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [registered, setRegistered] = useState<Registered | null>(null);
+  const [weightPenaltyAgreed, setWeightPenaltyAgreed] = useState(false);
 
   const services = servicesForCountry(country);
   const service = findCargoService(serviceId) ?? services[0];
@@ -86,9 +89,48 @@ export default function Cargo() {
     isPersonComplete(receiver) &&
     description.trim().length > 0 &&
     Number(packages) >= 1 &&
+    weightPenaltyAgreed &&
     (!service.fishBookedSeparately || fishAnswer === "no");
 
-  async function handleRegister(event: React.FormEvent) {
+  // Asks our server to confirm a payment Paystack says went through. The server
+  // checks the payment with Paystack itself, then tells Fsi.
+  async function finishCargo(reference: string, trackingCode: string, cargoService: CargoService, cargoQuote: CargoQuote) {
+    try {
+      // If Fsi's notification is still being sent (for example by the webhook),
+      // wait a moment and ask again.
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const response = await fetch("/.netlify/functions/cargo-confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reference }),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          setSubmitError(
+            `${body?.error || "Something went wrong finishing your order."} Your payment reference is ${reference}.`
+          );
+          return;
+        }
+        if (body.status === "paid") {
+          setRegistered({ trackingCode: body.trackingCode || trackingCode, quote: cargoQuote, service: cargoService });
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      setSubmitError(
+        `Your payment went through, but we are still finishing your order. Please contact FSI Logistics with your reference ${reference}.`
+      );
+    } catch (err) {
+      console.error("Finishing cargo order failed:", err);
+      setSubmitError(
+        `Your payment went through, but we couldn't confirm your order. Please contact FSI Logistics with your reference ${reference}.`
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handlePay(event: React.FormEvent) {
     event.preventDefault();
     if (!quote || !canSubmit) return;
 
@@ -111,13 +153,28 @@ export default function Cargo() {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
         setSubmitError(body?.error || "Something went wrong. Please try again.");
+        setSubmitting(false);
         return;
       }
-      setRegistered({ trackingCode: body.trackingCode, quote: body.quote, service });
+
+      const paidService = service;
+      const paidQuote: CargoQuote = body.quote;
+      await openPaystackPopup(body.accessCode, {
+        onSuccess: (transaction) => {
+          void finishCargo(transaction.reference || body.reference, body.trackingCode, paidService, paidQuote);
+        },
+        onCancel: () => {
+          setSubmitError("Payment cancelled. You have not been charged.");
+          setSubmitting(false);
+        },
+        onError: (error) => {
+          setSubmitError(error.message || "The payment window couldn't load. Please try again.");
+          setSubmitting(false);
+        },
+      });
     } catch (err) {
-      console.error("Cargo registration failed:", err);
-      setSubmitError("Couldn't reach our service. Please check your connection and try again.");
-    } finally {
+      console.error("Starting cargo payment failed:", err);
+      setSubmitError("Couldn't start the payment. Please check your connection and try again.");
       setSubmitting(false);
     }
   }
@@ -151,15 +208,14 @@ export default function Cargo() {
               className="mt-14 flex flex-col items-center rounded-2xl border border-black/10 bg-white p-9 text-center"
             >
               <CheckCircle2 className="h-12 w-12 text-green" />
-              <h2 className="mt-4 font-display text-2xl font-bold">Cargo registered</h2>
+              <h2 className="mt-4 font-display text-2xl font-bold">Payment received, cargo registered</h2>
               <p className="mt-2 text-ink/60">Keep this tracking code. You will need it to track your cargo.</p>
               <p className="mt-5 rounded-full bg-black/[0.04] px-6 py-2.5 font-mono text-lg tracking-wider">
                 {registered.trackingCode}
               </p>
               <p className="mt-6 max-w-md text-sm text-ink/60">
-                Estimated total {formatNaira(registered.quote.total)}. FSI Logistics will confirm
-                the final weight with you on WhatsApp and send the payment details. You can pay
-                after we confirm.
+                You paid {formatNaira(registered.quote.total)}. FSI Logistics will check the weight
+                when your cargo reaches us and will contact you on WhatsApp.
               </p>
               <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                 <Link
@@ -366,7 +422,7 @@ export default function Cargo() {
 
               {showForm && !fishRedirect && (
                 <form
-                  onSubmit={handleRegister}
+                  onSubmit={handlePay}
                   className="mt-8 rounded-2xl border border-black/10 bg-white p-7 sm:p-8"
                 >
                   <PersonFields title="Sender details" person={sender} onChange={setSender} addressLabel="Address" />
@@ -416,16 +472,25 @@ export default function Cargo() {
                     </div>
                   )}
 
+                  {quote && (
+                    <WeightPenaltyNotice
+                      amount={quote.total}
+                      subject="cargo"
+                      agreed={weightPenaltyAgreed}
+                      onChange={setWeightPenaltyAgreed}
+                    />
+                  )}
+
                   <button
                     type="submit"
                     disabled={!canSubmit || submitting}
                     className="mt-7 flex w-full items-center justify-center gap-2 rounded-full bg-magenta px-7 py-3.5 text-sm font-semibold text-white transition-transform hover:scale-[1.01] disabled:opacity-40 sm:w-auto"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {submitting ? "Registering…" : "Submit Registration"}
+                    {submitting ? "Processing…" : quote ? `Pay ${formatNaira(quote.total)}` : "Pay"}
                   </button>
                   <p className="mt-4 text-xs text-ink/45">
-                    No payment now. We confirm the weight with you first, then send payment details.
+                    You pay now on the weight you entered, securely through Paystack.
                   </p>
                 </form>
               )}
