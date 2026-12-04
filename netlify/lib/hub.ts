@@ -5,7 +5,6 @@
 
 import { HUB_ADDRESS } from "../../src/data/brand";
 import { EMAIL_PATTERN } from "./terminal";
-
 export function hubEmail(): string {
   const override = (process.env.HUB_EMAIL ?? "").trim();
   return override && EMAIL_PATTERN.test(override)
